@@ -13,7 +13,9 @@ export const metadata: Metadata = {
   description: "Réservez votre kiosque à l'Expo St-Isidore : choisissez un emplacement sur le plan du palais des commerces, ou demandez un kiosque extérieur.",
 };
 
-export const dynamic = "force-dynamic";
+// Gardée en mémoire 60 s : sous une grosse affluence, la base n'est questionnée qu'une fois par minute.
+// Une place prise peut paraître libre jusqu'à 60 s, mais l'envoi d'une demande revérifie toujours en direct.
+export const revalidate = 60;
 
 /** L'Expo a lieu en juillet : après juillet, on réserve pour l'année suivante. */
 function anneeExpo() {

@@ -8,6 +8,7 @@ import { creerSessionPaiement } from "@/lib/stripe";
 import { lienSuivi } from "@/lib/suivi";
 import { estHiver } from "@/lib/saison";
 import { supabaseService } from "@/lib/supabase/serveur";
+import { revalidateTag } from "next/cache";
 import {
   consentement, courriel, ErreurSaisie, estRobot, nombre, telephone, texte, traiter, type Resultat,
 } from "@/lib/validation";
@@ -102,6 +103,8 @@ export async function reserverSalle(fd: FormData): Promise<Resultat> {
     const { data: retenu, error: e1 } = await sb.rpc("retenir_creneau", { p_creneau: creneauId, p_minutes: 35 });
     if (e1) throw e1;
     if (!retenu) throw new ErreurSaisie("Quelqu'un vient de prendre cette date. Choisissez-en une autre.");
+    // Le calendrier public (gardé en mémoire 30 s) montre tout de suite la date comme prise
+    revalidateTag("location", { expire: 0 });
 
     const { data: resa, error: e2 } = await sb.from("reservations_salle").insert({
       creneau_id: creneauId, nom, courriel: c, telephone: tel, type_evenement: typeEvenement,

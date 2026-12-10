@@ -8,7 +8,8 @@ export const metadata: Metadata = {
   description: meta.description,
 };
 
-export const dynamic = "force-dynamic";
+// Gardée en mémoire 5 min (les prix changent rarement) : la base n'est pas questionnée à chaque visite.
+export const revalidate = 300;
 
 export default async function Page() {
   const prix = await prixPublics("remisage");

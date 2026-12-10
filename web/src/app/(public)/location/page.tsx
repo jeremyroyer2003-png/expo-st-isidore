@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { unstable_cache } from "next/cache";
 import Contenu, { meta } from "@/contenu-statique/location";
 import CalendrierSalles, { type CreneauPublic, type SallePublique } from "@/components/reservation/CalendrierSalles";
 import { libererRetenue } from "@/actions/reservations";
@@ -15,22 +16,11 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ salle?: string; annule?: string }> }) {
-  const { salle, annule } = await searchParams;
-  // Retour de Stripe sans payer : la date redevient libre tout de suite
-  if (annule) await libererRetenue(annule);
-
-  const avis = await contenu("location_avis", "Tables, chaises et ambiance comprises.");
-  if (!supabaseConfigure()) {
-    return (
-      <Contenu
-        avis={avis}
-        fraisAnnulation={null}
-        calendrier={<div className="avis-bandeau" role="note"><p>La réservation en ligne arrive bientôt. D&apos;ici là, appelez le bureau au <a href="tel:+14188825649">418 882-5649</a>.</p></div>}
-      />
-    );
-  }
-
+// Les lectures de la base sont gardées en mémoire 30 s : sous une grosse affluence, Supabase n'est questionné
+// qu'environ deux fois par minute, peu importe le nombre de visiteurs. La page reste dynamique (retour de Stripe,
+// ?salle=), et la réservation revérifie toujours en direct que la date est libre (retenir_creneau).
+const contenuLocation = unstable_cache(() => contenu("location_avis", "Tables, chaises et ambiance comprises."), ["location-avis"], { revalidate: 300 });
+const donneesLocation = unstable_cache(async () => {
   const sb = supabasePublic();
   const maintenant = new Date();
   const dansUnAn = new Date(maintenant.getTime() + 400 * 864e5);
@@ -42,6 +32,27 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
     prixPublics("salle"),
     prixPublics("frais"),
   ]);
+  return { salles, creneaux, verrous, prixSalles, prixFrais };
+}, ["location-donnees"], { revalidate: 30, tags: ["location"] });
+
+export default async function Page({ searchParams }: { searchParams: Promise<{ salle?: string; annule?: string }> }) {
+  const { salle, annule } = await searchParams;
+  // Retour de Stripe sans payer : la date redevient libre tout de suite
+  if (annule) await libererRetenue(annule);
+
+  const avis = await contenuLocation();
+  if (!supabaseConfigure()) {
+    return (
+      <Contenu
+        avis={avis}
+        fraisAnnulation={null}
+        calendrier={<div className="avis-bandeau" role="note"><p>La réservation en ligne arrive bientôt. D&apos;ici là, appelez le bureau au <a href="tel:+14188825649">418 882-5649</a>.</p></div>}
+      />
+    );
+  }
+
+  const maintenant = new Date();
+  const { salles, creneaux, verrous, prixSalles, prixFrais } = await donneesLocation();
 
   const sallesPub: SallePublique[] = (salles ?? []).map((s) => {
     const p = prixSalles.find((x) => x.cle === s.cle_prix);

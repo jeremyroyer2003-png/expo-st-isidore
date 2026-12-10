@@ -9,7 +9,8 @@ export const metadata: Metadata = {
   description: "Danse country en ligne à l'Expo St-Isidore, dans la grange 2, de 19 h à 21 h, l'été. 20 $ la session, ou un forfait pour le mois ou la saison.",
 };
 
-export const dynamic = "force-dynamic";
+// Gardée en mémoire 5 min (prix et horaire changent rarement) : la base n'est pas questionnée à chaque visite.
+export const revalidate = 300;
 
 export default async function Page() {
   const [prix, horaire, dates] = await Promise.all([

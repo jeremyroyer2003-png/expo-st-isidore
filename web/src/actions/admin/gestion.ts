@@ -69,6 +69,8 @@ export async function approuverKiosque(fd: FormData): Promise<Resultat> {
     await envoyerCourriel({ a: d.courriel, ...G.kiosqueApprouve({ nom: d.nom, emplacement: d.codes, montant, lien: lienPaiement(d.jeton_paiement), suivi: lienSuivi("kiosque", d.id) }) });
     await noter(sb, userId, "kiosque", demandeId, "Approuvée", `Montant ${argent(montant)}, lien de paiement envoyé`);
     revalidatePath("/admin/kiosques");
+    // Le plan public (gardé en mémoire 60 s) montre tout de suite les emplacements comme pris
+    revalidatePath("/kiosques");
     return { ok: true, message: "Approuvée. Le lien de paiement est envoyé." };
   });
 }
