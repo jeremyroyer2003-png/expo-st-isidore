@@ -62,6 +62,8 @@ Résultat de l'étape A de `PROMPT-FABLE.md`. **Aucun code n'a été modifié.**
 | 28 | **Remisage : renouvellement** | Chaque automne, inviter les clients de l'an dernier à reprendre leur place en un clic : leurs dimensions et leur grange sont déjà connues (voir point 31). Solde payable en ligne à l'entrée. |
 | 29 | **Billetterie** (tire de tracteurs, rodéo 2027) | Vente de billets en ligne avec Stripe. Gros chantier; à décider avec le comité. |
 | 30 | **Mise en service** | Vrais courriels (Resend), webhook Stripe, relances automatiques, hébergement. **Seulement avec l'approbation de Jérémy.** |
+| 32 | **Réveil automatique de Supabase** | À faire plus tard (demande de Jérémy, 10 décembre 2026). Une tâche GitHub Actions lit la base une fois par jour, pour que le forfait gratuit ne se mette jamais en pause après 7 jours sans activité. Elle sert aussi d'alarme : GitHub envoie un courriel si la lecture échoue. Il faudra entrer une clé Supabase dans les réglages (secrets) du dépôt GitHub. |
+| 33 | **Avis par responsable au lieu de Resend** | Idée de Jérémy (10 décembre 2026) : chaque section (kiosques, remisage, location, danse, messages) a son responsable dans l'admin; il voit ses demandes en premier et reçoit des notifications sur son cellulaire (Web Push), sans courriel. Les courriels aux clients (liens de paiement, confirmations) passent par la boîte de l'Expo (Google ou Microsoft) ou par Brevo gratuit, et les reçus par Stripe. Resend ne serait plus nécessaire. **À confirmer** : où est hébergée la boîte info@, et qui est responsable de quelle section. |
 
 ---
 
