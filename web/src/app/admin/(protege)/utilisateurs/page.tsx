@@ -10,7 +10,7 @@ import { supabaseService } from "@/lib/supabase/serveur";
 export const metadata = { title: "Équipe et responsables" };
 
 const DESCRIPTIONS: Record<Role, string> = {
-  super_admin: "Tout, y compris les comptes des super-admins.",
+  super_admin: "Programmeur et chargé de projet.",
   gestionnaire: "Éditeur et gestionnaire des rôles.",
   editeur: "Calendrier, prix, contenu, photos, approbations et remboursements.",
   lecteur: "Tableaux de bord en lecture seule.",
