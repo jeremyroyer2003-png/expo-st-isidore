@@ -18,6 +18,10 @@ const DESCRIPTIONS: Record<Role, string> = {
 
 // Noms courts pour les en-têtes de colonnes du tableau
 const COURTS: Record<string, string> = { kiosques: "Kiosques", remisage: "Remisage", location: "Location", danse: "Danse", messages: "Messages", photos: "Photos" };
+// En-têtes du tableau, abrégés pour que tout tienne sans défiler de côté (le nom complet est dans l'infobulle)
+const ABREGES: Record<string, string> = { kiosques: "Kiosq.", remisage: "Remis.", location: "Loc.", danse: "Danse", messages: "Mess.", photos: "Photos" };
+// Rôles abrégés dans le tableau (le nom complet reste dans la légende et pour les lecteurs d'écran)
+const ROLES_COURTS: Record<Role, string> = { super_admin: "Admin", gestionnaire: "Gest.", editeur: "Édit.", lecteur: "Lect." };
 
 type Membre = { id: string; nom: string; courriel: string; role: Role };
 
@@ -46,7 +50,7 @@ export default async function Page() {
   const rolesPour = (actuel?: Role) => (Object.keys(NOMS_ROLES) as Role[])
     .filter((r) => superAdmin || r !== "super_admin")
     .filter((r) => r !== "gestionnaire" || actuel === "gestionnaire" || nbGestionnaires < MAX_GESTIONNAIRES)
-    .map((r) => ({ cle: r, nom: NOMS_ROLES[r] }));
+    .map((r) => ({ cle: r, nom: NOMS_ROLES[r], court: ROLES_COURTS[r] }));
 
   const couverture = sections.map((s) => ({
     ...s,
@@ -54,8 +58,8 @@ export default async function Page() {
   }));
   const manquantes = couverture.filter((c) => !c.noms.length);
 
-  const th = "px-2 py-2 text-left font-etiquette font-bold uppercase tracking-wide text-[12px] text-gris-brun border-b-2 border-encre bg-kraft";
-  const td = "px-2 py-1.5 border-b border-encre/15 align-middle";
+  const th = "px-1 py-2 text-left font-etiquette font-bold uppercase tracking-wide text-[11px] text-gris-brun border-b-2 border-encre bg-kraft";
+  const td = "px-1 py-1 border-b border-encre/15 align-middle";
 
   return (
     <>
@@ -87,16 +91,16 @@ export default async function Page() {
         </div>
 
         <div className="overflow-x-auto border-2 border-encre bg-[#FBF6EC]">
-          <table className="w-full min-w-[860px] border-collapse text-[14px]">
+          <table className="w-full min-w-[600px] border-collapse text-[14px]">
             <thead className="sticky top-0 z-10">
               <tr>
-                <th scope="col" className={`${th} sticky left-0 z-20 min-w-[200px]`}>Membre</th>
-                <th scope="col" className={`${th} w-[150px]`}>Rôle</th>
+                <th scope="col" className={`${th} sticky left-0 z-20 min-w-[150px] pl-2`}>Membre</th>
+                <th scope="col" className={`${th} w-[72px]`}>Rôle</th>
                 {sections.map((s) => (
-                  <th key={s.cle} scope="col" className={`${th} w-[76px] text-center ${manquantes.some((m) => m.cle === s.cle) ? "text-rouge" : ""}`} title={s.nom}>{COURTS[s.cle]}</th>
+                  <th key={s.cle} scope="col" className={`${th} w-[46px] text-center ${manquantes.some((m) => m.cle === s.cle) ? "text-rouge" : ""}`} title={s.nom}><abbr title={s.nom} className="no-underline">{ABREGES[s.cle]}</abbr></th>
                 ))}
-                <th scope="col" className={`${th} w-[90px] text-center`}>Avis</th>
-                <th scope="col" className={`${th} w-[90px]`}><span className="sr-only">Actions</span></th>
+                <th scope="col" className={`${th} w-[52px] text-center`}>Avis</th>
+                <th scope="col" className={`${th} w-[64px]`}><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -106,13 +110,13 @@ export default async function Page() {
                 const fond = i % 2 ? "bg-[#F4EBDA]" : "bg-[#FBF6EC]";
                 return (
                   <tr key={m.id} className={`${fond} hover:bg-[#F1E3C4]`}>
-                    <th scope="row" className={`${td} ${fond} sticky left-0 text-left font-normal`}>
-                      <span className="block font-semibold truncate max-w-[220px]">{nomDe(m)}{moi && <span className="font-normal text-gris-brun"> (vous)</span>}</span>
-                      <span className="block text-[12px] text-gris-brun truncate max-w-[220px]">{m.courriel}</span>
+                    <th scope="row" className={`${td} ${fond} sticky left-0 text-left font-normal pl-2`}>
+                      <span className="block font-semibold truncate max-w-[180px]">{nomDe(m)}{moi && <span className="font-normal text-gris-brun"> (vous)</span>}</span>
+                      <span className="block text-[12px] text-gris-brun truncate max-w-[180px]">{m.courriel}</span>
                     </th>
                     <td className={td}>
                       {intouchable
-                        ? <span className="font-semibold">{NOMS_ROLES[m.role]}</span>
+                        ? <span className="font-semibold text-[13px]" title={NOMS_ROLES[m.role]}>{ROLES_COURTS[m.role]}</span>
                         : <RoleMembre membreId={m.id} nom={nomDe(m)} role={m.role} options={rolesPour(m.role)} />}
                     </td>
                     {sections.map((s) => (
@@ -124,12 +128,12 @@ export default async function Page() {
                     ))}
                     <td className={`${td} text-center`}>
                       {avecAppareil.has(m.id)
-                        ? <span className="inline-flex items-center gap-1 text-[12px] font-bold text-olive-fonce" title="Reçoit les avis sur son cellulaire"><span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-olive" />Cellulaire</span>
-                        : <span className="text-[12px] text-gris-brun" title="Reçoit les avis par courriel">Courriel</span>}
+                        ? <span className="inline-flex items-center gap-1 text-[11px] font-bold text-olive-fonce" title="Reçoit les avis sur son cellulaire"><span aria-hidden="true" className="h-2.5 w-2.5 rounded-full bg-olive" />Cell.</span>
+                        : <span className="text-[11px] text-gris-brun" title="Reçoit les avis par courriel">Courr.</span>}
                     </td>
                     <td className={`${td} text-right`}>
                       {!intouchable && (
-                        <FormAction action={supprimerCompte} bouton="Retirer" style="secondaire" enLigne confirmer={`Retirer le compte de ${nomDe(m)} ? Il ne pourra plus se connecter.`}>
+                        <FormAction action={supprimerCompte} bouton="Retirer" style="secondaire" enLigne petit confirmer={`Retirer le compte de ${nomDe(m)} ? Il ne pourra plus se connecter.`}>
                           <input type="hidden" name="id" value={m.id} />
                         </FormAction>
                       )}
@@ -140,7 +144,7 @@ export default async function Page() {
             </tbody>
           </table>
         </div>
-        <p className="mt-2 text-[13px] text-gris-brun">Cochez une case pour rendre la personne responsable de la section : c&apos;est enregistré tout de suite. Les lecteurs (–) ne traitent rien.</p>
+        <p className="mt-2 text-[13px] text-gris-brun">Cochez une case pour rendre la personne responsable de la section : c&apos;est enregistré tout de suite. Rôles : Admin = super-admin, Gest. = gestionnaire, Édit. = éditeur, Lect. = lecteur (–, ne traite rien). Avis : Cell. = sur son cellulaire, Courr. = par courriel.</p>
       </section>
 
       <details className="mt-4 text-[14px] text-gris-brun">

@@ -16,7 +16,7 @@ const STYLES = {
  * `confirmer` demande une confirmation avant les gestes lourds (annulation, remboursement, suppression).
  */
 export default function FormAction({
-  action, bouton, children, confirmer, style = "principal", className = "", enLigne = false,
+  action, bouton, children, confirmer, style = "principal", className = "", enLigne = false, petit = false,
 }: {
   action: (fd: FormData) => Promise<Resultat>;
   bouton: string;
@@ -25,6 +25,8 @@ export default function FormAction({
   style?: keyof typeof STYLES;
   className?: string;
   enLigne?: boolean;
+  /** Bouton compact (dans un tableau serré). */
+  petit?: boolean;
 }) {
   const router = useRouter();
   const [enCours, demarrer] = useTransition();
@@ -50,7 +52,7 @@ export default function FormAction({
       {children}
       <div className="flex flex-wrap items-center gap-3">
         <button type="submit" disabled={enCours}
-          className={`min-h-[40px] px-4 border-2 border-encre font-etiquette font-bold uppercase tracking-wide text-[14px] disabled:opacity-50 ${STYLES[style]}`}>
+          className={`${petit ? "min-h-[30px] px-2 text-[12px]" : "min-h-[40px] px-4 text-[14px]"} border-2 border-encre font-etiquette font-bold uppercase tracking-wide disabled:opacity-50 ${STYLES[style]}`}>
           {enCours ? "Un instant…" : bouton}
         </button>
         {msg && <span role="status" className={`text-[14px] font-semibold ${msg.ok ? "text-olive-fonce" : "text-rouge"}`}>{msg.texte}</span>}

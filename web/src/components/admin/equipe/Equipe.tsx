@@ -25,7 +25,7 @@ export function CaseSection({ membreId, nom, section, nomSection, actif }: { mem
   return (
     <button type="button" role="checkbox" aria-checked={on} onClick={basculer} disabled={enCours}
       aria-label={`${nom} : responsable de ${nomSection}`} title={erreur ? "Non enregistré, réessayez" : undefined}
-      className={`mx-auto grid h-8 w-8 place-items-center border-2 text-[16px] font-bold leading-none transition-colors disabled:opacity-60
+      className={`mx-auto grid h-7 w-7 place-items-center border-2 text-[14px] font-bold leading-none transition-colors disabled:opacity-60
         ${erreur ? "border-rouge bg-[#F8E1DC] text-rouge" : on ? "border-encre bg-moutarde text-encre" : "border-encre/30 bg-white text-transparent hover:border-encre"}`}>
       {erreur ? "!" : "✓"}
     </button>
@@ -33,7 +33,7 @@ export function CaseSection({ membreId, nom, section, nomSection, actif }: { mem
 }
 
 /** Le rôle d'un membre : changé dès qu'on choisit dans la liste. */
-export function RoleMembre({ membreId, nom, role, options }: { membreId: string; nom: string; role: string; options: { cle: string; nom: string }[] }) {
+export function RoleMembre({ membreId, nom, role, options }: { membreId: string; nom: string; role: string; options: { cle: string; nom: string; court?: string }[] }) {
   const router = useRouter();
   const [valeur, setValeur] = useState(role);
   const [erreur, setErreur] = useState("");
@@ -54,8 +54,8 @@ export function RoleMembre({ membreId, nom, role, options }: { membreId: string;
   return (
     <div>
       <select value={valeur} onChange={(e) => changer(e.target.value)} disabled={enCours} aria-label={`Rôle de ${nom}`}
-        className="h-9 w-full border border-encre/40 bg-white px-1.5 text-[14px] text-encre hover:border-encre disabled:opacity-60">
-        {options.map((o) => <option key={o.cle} value={o.cle}>{o.nom}</option>)}
+        className="h-8 w-full border border-encre/40 bg-white px-1 text-[13px] text-encre hover:border-encre disabled:opacity-60">
+        {options.map((o) => <option key={o.cle} value={o.cle} title={o.nom}>{o.court ?? o.nom}</option>)}
       </select>
       {erreur && <p role="alert" className="mt-1 text-[12px] font-semibold text-rouge">{erreur}</p>}
     </div>
