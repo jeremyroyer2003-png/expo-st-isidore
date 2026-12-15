@@ -13,7 +13,7 @@ const ecart = (a: string, b: string) => Math.round((versDate(b).getTime() - vers
 const joli = (j: string, annee = false) =>
   versDate(j).toLocaleDateString("fr-CA", { weekday: "long", day: "numeric", month: "long", ...(annee ? { year: "numeric" } : {}), timeZone: "UTC" });
 
-export default function ChoixDates({ min, initial }: { min: string; initial?: string }) {
+export default function ChoixDates({ min, initial, repetition = true }: { min: string; initial?: string; repetition?: boolean }) {
   const [debut, setDebut] = useState<string | null>(initial ?? null);
   const [fin, setFin] = useState<string | null>(null);
   const [repeter, setRepeter] = useState(false);
@@ -81,15 +81,15 @@ export default function ChoixDates({ min, initial }: { min: string; initial?: st
         </div>
       </div>
 
-      <label className={`mt-3 flex items-center gap-2 min-h-[40px] ${repetable ? "" : "opacity-50"}`}>
+      {repetition && <label className={`mt-3 flex items-center gap-2 min-h-[40px] ${repetable ? "" : "opacity-50"}`}>
         <input type="checkbox" checked={repeter && repetable} disabled={!repetable} onChange={(e) => setRepeter(e.target.checked)} />
         Répéter chaque semaine pendant
         <select value={semaines} disabled={!repetable || !repeter} onChange={(e) => setSemaines(Number(e.target.value))}
           className="border-2 border-encre bg-white px-2 min-h-[36px]">
           {Array.from({ length: MAX_SEMAINES - 1 }, (_, i) => i + 2).map((n) => <option key={n} value={n}>{n} semaines</option>)}
         </select>
-      </label>
-      {longueur > 7 && <p className="text-[13px] text-gris-brun">La répétition marche pour une période de 7 jours ou moins (ex. vendredi au dimanche).</p>}
+      </label>}
+      {repetition && longueur > 7 && <p className="text-[13px] text-gris-brun">La répétition marche pour une période de 7 jours ou moins (ex. vendredi au dimanche).</p>}
 
       {/* Résumé en clair de ce qui sera créé */}
       <p className="mt-2 border-l-4 border-rouge bg-[#FBF6EC] px-3 py-2 text-[15px]" aria-live="polite">

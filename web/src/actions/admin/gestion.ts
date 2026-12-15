@@ -301,26 +301,42 @@ export async function basculerCreneau(fd: FormData): Promise<Resultat> {
   });
 }
 
+/** Verrouille une ou plusieurs dates (ex. tout l'hiver pendant le remisage), pour une salle ou toutes. */
 export async function verrouillerDate(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
     const { sb } = await exigerRole("editeur");
-    const jour = texte(fd, "jour", { requis: true, max: 10 });
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(jour)) throw new ErreurSaisie("Vérifiez la date.");
+    const dates = [...new Set(fd.getAll("date").map(String).filter((j) => /^\d{4}-\d{2}-\d{2}$/.test(j)))].sort();
+    if (!dates.length) throw new ErreurSaisie("Choisissez au moins une date dans le calendrier.");
+    if (dates.length > 400) throw new ErreurSaisie("Trop de dates d'un coup (400 au plus).");
     const salle = String(fd.get("salle") || "");
-    const r = await sb.from("dates_verrouillees").insert({ jour, salle_id: UUID.test(salle) ? salle : null, raison: texte(fd, "raison", { max: 200 }) }).select("id");
-    if (r.error?.code === "23505") throw new ErreurSaisie("Cette date est déjà verrouillée.");
-    verifierEcriture(r);
+    const salleId = UUID.test(salle) ? salle : null;
+    // Saute les dates déjà verrouillées pour cette salle (ou pour toutes)
+    let deja = sb.from("dates_verrouillees").select("jour").in("jour", dates);
+    deja = salleId ? deja.eq("salle_id", salleId) : deja.is("salle_id", null);
+    const { data: existantes, error } = await deja;
+    if (error) throw error;
+    const prises = new Set((existantes ?? []).map((e) => e.jour));
+    const raison = texte(fd, "raison", { max: 200 });
+    const lignes = dates.filter((j) => !prises.has(j)).map((jour) => ({ jour, salle_id: salleId, raison }));
+    if (!lignes.length) throw new ErreurSaisie(dates.length > 1 ? "Ces dates sont déjà verrouillées." : "Cette date est déjà verrouillée.");
+    verifierEcriture(await sb.from("dates_verrouillees").insert(lignes).select("id"));
     revalidatePath("/admin/calendrier");
-    return { ok: true, message: "Date verrouillée." };
+    revalidateTag("location", { expire: 0 });
+    const n = lignes.length;
+    return { ok: true, message: `${n} date${n > 1 ? "s" : ""} verrouillée${n > 1 ? "s" : ""}.${prises.size ? ` ${prises.size} l'étai${prises.size > 1 ? "en" : ""}t déjà.` : ""}` };
   });
 }
 
+/** Déverrouille une date ou une période entière (plusieurs champs « id »). */
 export async function deverrouillerDate(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
     const { sb } = await exigerRole("editeur");
-    verifierEcriture(await sb.from("dates_verrouillees").delete().eq("id", id(fd)).select("id"));
+    const ids = fd.getAll("id").map(String).filter((v) => UUID.test(v));
+    if (!ids.length) throw new ErreurSaisie("Rien à déverrouiller.");
+    verifierEcriture(await sb.from("dates_verrouillees").delete().in("id", ids).select("id"));
     revalidatePath("/admin/calendrier");
-    return { ok: true, message: "Date déverrouillée." };
+    revalidateTag("location", { expire: 0 });
+    return { ok: true, message: ids.length > 1 ? `${ids.length} dates déverrouillées.` : "Date déverrouillée." };
   });
 }
 

@@ -3,7 +3,7 @@ import FormAction from "@/components/admin/FormAction";
 import { ajouterCreneaux, basculerCreneau, deverrouillerDate, verrouillerDate } from "@/actions/admin/gestion";
 import { Carte, champCls, etiquetteCls, LectureSeule, Statut, Titre } from "@/components/admin/ui";
 import { exigerAdmin, peutEditer } from "@/lib/admin";
-import { argent, dateLongue, heure, jourLocal, plage } from "@/lib/format";
+import { argent, dateCourte, dateLongue, heure, jourLocal, plage } from "@/lib/format";
 
 export const metadata = { title: "Calendrier des salles" };
 
@@ -33,7 +33,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   const [{ data: salles }, { data: creneaux }, { data: verrous }] = await Promise.all([
     sb.from("salles").select("id, nom").order("ordre"),
     sb.from("creneaux_salle").select("*, salles(nom), reservations_salle(nom, statut)").gte("debut", debut).lt("debut", fin).order("debut"),
-    sb.from("dates_verrouillees").select("*, salles(nom)").gte("jour", auj).order("jour"),
+    sb.from("dates_verrouillees").select("*, salles(nom)").gte("jour", auj).order("salle_id", { nullsFirst: true }).order("raison").order("jour"),
   ]);
   const filtre = params.salle;
   const jourChoisi = /^\d{4}-\d{2}-\d{2}$/.test(params.jour ?? "") && params.jour!.startsWith(mois) ? params.jour! : undefined;
@@ -52,6 +52,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   ];
   while (cases.length % 7) cases.push(null);
   const verrouille = (j: string) => (verrous ?? []).some((v) => v.jour === j && (!filtre || !v.salle_id || v.salle_id === filtre));
+  // Dates verrouillées regroupées en périodes (jours qui se suivent, même salle, même raison)
+  type Periode = { debut: string; fin: string; salle: string | null; salleId: string | null; raison: string; ids: string[] };
+  const periodes: Periode[] = [];
+  for (const v of verrous ?? []) {
+    const der = periodes[periodes.length - 1];
+    const veille = new Date(new Date(v.jour + "T12:00:00Z").getTime() - 864e5).toISOString().slice(0, 10);
+    if (der && der.fin === veille && der.salleId === v.salle_id && der.raison === v.raison) { der.fin = v.jour; der.ids.push(v.id); }
+    else periodes.push({ debut: v.jour, fin: v.jour, salle: (v.salles as { nom: string } | null)?.nom ?? null, salleId: v.salle_id, raison: v.raison, ids: [v.id] });
+  }
+  periodes.sort((x, y) => x.debut.localeCompare(y.debut));
   // Sous la grille : seulement la journée active (celle cliquée, sinon aujourd'hui si on est dans le mois courant)
   const jourActif = jourChoisi ?? (auj.startsWith(mois) ? auj : undefined);
   const creneauxJour = jourActif ? parJour.get(jourActif) ?? [] : [];
@@ -168,25 +178,33 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
           )}
           <Carte titre="Dates verrouillées">
             <ul className="grid gap-2 mb-4">
-              {(verrous ?? []).map((v) => (
-                <li key={v.id} className="flex flex-wrap items-center gap-3 text-[15px]">
-                  <strong>{dateLongue(v.jour + "T12:00:00")}</strong>
-                  <span>{(v.salles as { nom: string } | null)?.nom ?? "Toutes les salles"}</span>
-                  {v.raison && <span className="text-gris-brun">{v.raison}</span>}
-                  {edition && <FormAction action={deverrouillerDate} bouton="Déverrouiller" style="secondaire" enLigne><input type="hidden" name="id" value={v.id} /></FormAction>}
+              {periodes.map((p) => (
+                <li key={p.ids[0]} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[15px]">
+                  <strong className="first-letter:uppercase">
+                    {p.debut === p.fin ? dateLongue(p.debut + "T12:00:00") : `Du ${dateCourte(p.debut + "T12:00:00")} au ${dateCourte(p.fin + "T12:00:00")}`}
+                  </strong>
+                  {p.ids.length > 1 && <span className="text-gris-brun">({p.ids.length} jours)</span>}
+                  <span>{p.salle ?? "Toutes les salles"}</span>
+                  {p.raison && <span className="text-gris-brun">{p.raison}</span>}
+                  {edition && (
+                    <FormAction action={deverrouillerDate} bouton="Déverrouiller" style="secondaire" enLigne
+                      confirmer={p.ids.length > 1 ? `Déverrouiller les ${p.ids.length} jours de cette période?` : undefined}>
+                      {p.ids.map((i) => <input key={i} type="hidden" name="id" value={i} />)}
+                    </FormAction>
+                  )}
                 </li>
               ))}
-              {!verrous?.length && <li className="text-gris-brun">Aucune date verrouillée à venir.</li>}
+              {!periodes.length && <li className="text-gris-brun">Aucune date verrouillée à venir.</li>}
             </ul>
             {edition && (
-              <FormAction action={verrouillerDate} bouton="Verrouiller la date" style="danger">
+              <FormAction action={verrouillerDate} bouton="Verrouiller ces dates" style="danger">
+                <ChoixDates key={jourChoisi ?? "mois"} min={auj} initial={jourChoisi && jourChoisi >= auj ? jourChoisi : undefined} repetition={false} />
                 <div className="grid grid-cols-2 gap-3">
-                  <label><span className={etiquetteCls}>Date</span><input key={jourChoisi} type="date" name="jour" required min={auj} defaultValue={jourChoisi && jourChoisi >= auj ? jourChoisi : undefined} className={champCls} /></label>
                   <label><span className={etiquetteCls}>Salle</span>
                     <select name="salle" className={champCls} defaultValue=""><option value="">Toutes</option>{(salles ?? []).map((s) => <option key={s.id} value={s.id}>{s.nom}</option>)}</select>
                   </label>
+                  <label><span className={etiquetteCls}>Raison (interne)</span><input name="raison" className={champCls} placeholder="Remisage, entretien, Expo…" /></label>
                 </div>
-                <label><span className={etiquetteCls}>Raison (interne)</span><input name="raison" className={champCls} placeholder="Entretien, Expo, événement du comité…" /></label>
               </FormAction>
             )}
           </Carte>
