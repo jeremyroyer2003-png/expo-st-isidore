@@ -1,5 +1,9 @@
 "use server";
 
+// Médiathèque. Les positions sont gérées automatiquement : dans chaque album, les photos sont numérotées
+// 1, 2, 3… sans trou ni doublon. Une nouvelle photo prend le numéro suivant; une photo effacée fait remonter
+// les suivantes; mettre une photo à la position 3 décale les autres. La 1re est la couverture de l'album.
+// Exception : l'album « Photo du comité », où le numéro est l'année de la photo (la plus récente est affichée).
 import { ALBUMS } from "@/lib/albums";
 import { revalidatePath } from "next/cache";
 import { exigerRole, verifierEcriture } from "@/lib/admin";
@@ -9,39 +13,85 @@ const CATEGORIES = Object.keys(ALBUMS);
 const TYPES = ["image/jpeg", "image/png", "image/webp"];
 const MAX_OCTETS = 8 * 1024 * 1024;
 
-/** Téléverse une photo dans le stockage Supabase (bucket « medias ») et l'ajoute à la galerie. */
+type Sb = Awaited<ReturnType<typeof exigerRole>>["sb"];
+type Groupe = { type: "photo" | "video"; categorie: string };
+
+// L'album du comité est classé par année, pas par position
+const parAnnee = (g: Groupe) => g.type === "photo" && g.categorie === "comites";
+
+function rafraichir() {
+  revalidatePath("/admin/medias");
+  revalidatePath("/photos");
+  revalidatePath("/histoire");
+}
+
+/**
+ * Renumérote un album (ou les vidéos) en 1, 2, 3… sans trou.
+ * Avec `place`, la photo indiquée est mise à cette position et les autres se décalent.
+ */
+async function renumeroter(sb: Sb, g: Groupe, place?: { id: string; position: number }) {
+  if (parAnnee(g)) return;
+  const { data } = await sb.from("medias").select("id, ordre").eq("type", g.type).eq("categorie", g.categorie)
+    .order("ordre").order("cree_le");
+  let liste = (data ?? []) as { id: string; ordre: number }[];
+  if (place) {
+    const elle = liste.find((x) => x.id === place.id);
+    liste = liste.filter((x) => x.id !== place.id);
+    const i = Math.max(0, Math.min(liste.length, Math.round(place.position) - 1));
+    if (elle) liste.splice(i, 0, elle);
+  }
+  await Promise.all(liste.map((x, i) => (x.ordre === i + 1 ? null : sb.from("medias").update({ ordre: i + 1 }).eq("id", x.id))));
+}
+
+/** Le numéro suivant d'un album (nombre de photos + 1). */
+async function suivant(sb: Sb, g: Groupe) {
+  const { count } = await sb.from("medias").select("id", { count: "exact", head: true }).eq("type", g.type).eq("categorie", g.categorie);
+  return (count ?? 0) + 1;
+}
+
+function fichierValide(fichier: FormDataEntryValue | null): File {
+  if (!(fichier instanceof File) || !fichier.size) throw new ErreurSaisie("Choisissez une photo.");
+  if (!TYPES.includes(fichier.type)) throw new ErreurSaisie("Format accepté : JPEG, PNG ou WebP.");
+  if (fichier.size > MAX_OCTETS) throw new ErreurSaisie("La photo dépasse 8 Mo. Réduisez-la avant de la téléverser.");
+  return fichier;
+}
+
+async function televerserFichier(sb: Sb, categorie: string, fichier: File) {
+  const ext = fichier.type === "image/png" ? "png" : fichier.type === "image/webp" ? "webp" : "jpg";
+  const chemin = `${categorie}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  // Téléversement avec la session : la politique de stockage n'accepte que les éditeurs
+  const { error } = await sb.storage.from("medias").upload(chemin, fichier, { contentType: fichier.type, upsert: false });
+  if (error) throw new Error(error.message);
+  return { chemin, url: sb.storage.from("medias").getPublicUrl(chemin).data.publicUrl };
+}
+
+// Les photos de départ (statique/…) vivent dans public/, et les vidéos sont des liens : rien à effacer du stockage
+const dansLeStockage = (chemin: string) => !chemin.startsWith("statique/") && !chemin.startsWith("video/");
+
+/** Téléverse une photo : elle prend le numéro suivant de son album (ou l'année, pour la photo du comité). */
 export async function televerserPhoto(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
     const { sb } = await exigerRole("editeur");
-    const fichier = fd.get("fichier");
-    if (!(fichier instanceof File) || !fichier.size) throw new ErreurSaisie("Choisissez une photo.");
-    if (!TYPES.includes(fichier.type)) throw new ErreurSaisie("Format accepté : JPEG, PNG ou WebP.");
-    if (fichier.size > MAX_OCTETS) throw new ErreurSaisie("La photo dépasse 8 Mo. Réduisez-la avant de la téléverser.");
+    const fichier = fichierValide(fd.get("fichier"));
     const alt = texte(fd, "alt", { requis: true, max: 600 });
     const categorie = texte(fd, "categorie", { requis: true, max: 20 });
     if (!CATEGORIES.includes(categorie)) throw new ErreurSaisie("Album inconnu.");
+    const g: Groupe = { type: "photo", categorie };
 
-    const ext = fichier.type === "image/png" ? "png" : fichier.type === "image/webp" ? "webp" : "jpg";
-    const chemin = `${categorie}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-    // Téléversement avec la session : la politique de stockage n'accepte que les éditeurs
-    const { error } = await sb.storage.from("medias").upload(chemin, fichier, { contentType: fichier.type, upsert: false });
-    if (error) throw new Error(error.message);
-    const url = sb.storage.from("medias").getPublicUrl(chemin).data.publicUrl;
+    const { chemin, url } = await televerserFichier(sb, categorie, fichier);
+    const ordre = parAnnee(g) ? (nombre(fd, "ordre", { min: 1900, max: 2100 }) ?? new Date().getFullYear()) : await suivant(sb, g);
     const r = await sb.from("medias").insert({
       chemin, type: "photo", url, vignette: url, alt, categorie,
-      credit: texte(fd, "credit", { max: 200 }), publie: fd.get("publie") === "oui",
-      ordre: nombre(fd, "ordre", { min: 0, max: 9999 }) ?? 999,
+      credit: texte(fd, "credit", { max: 200 }), publie: fd.get("publie") === "oui", ordre,
     }).select("id");
     if (r.error) await sb.storage.from("medias").remove([chemin]);
     verifierEcriture(r);
-    revalidatePath("/admin/medias");
-    revalidatePath("/photos");
-    revalidatePath("/histoire");
-    return { ok: true, message: "Photo ajoutée." };
+    rafraichir();
+    return { ok: true, message: parAnnee(g) ? "Photo ajoutée." : `Photo ajoutée en position ${ordre}.` };
   });
 }
 
-/** Ajoute une vidéo (lien YouTube ou Facebook). */
+/** Ajoute une vidéo (lien YouTube, Facebook ou Vimeo), à la fin de la liste des vidéos. */
 export async function ajouterVideo(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
     const { sb } = await exigerRole("editeur");
@@ -49,45 +99,90 @@ export async function ajouterVideo(fd: FormData): Promise<Resultat> {
     if (!/^https:\/\/(www\.)?(youtube\.com|youtu\.be|facebook\.com|fb\.watch|vimeo\.com)\//.test(url)) {
       throw new ErreurSaisie("Collez un lien YouTube, Facebook ou Vimeo (https://…).");
     }
+    const ordre = await suivant(sb, { type: "video", categorie: "galerie" });
     verifierEcriture(await sb.from("medias").insert({
       chemin: `video/${Date.now()}`, type: "video", url, vignette: texte(fd, "vignette", { max: 500 }),
       alt: texte(fd, "alt", { requis: true, max: 600 }), credit: texte(fd, "credit", { max: 200 }),
-      categorie: "galerie", publie: fd.get("publie") === "oui", ordre: 999,
+      categorie: "galerie", publie: fd.get("publie") === "oui", ordre,
     }).select("id"));
-    revalidatePath("/admin/medias");
-    revalidatePath("/photos");
-    revalidatePath("/histoire");
-    return { ok: true, message: "Vidéo ajoutée." };
+    rafraichir();
+    return { ok: true, message: `Vidéo ajoutée en position ${ordre}.` };
   });
 }
 
+/**
+ * Modifie une photo ou une vidéo. « Position » la place à ce rang dans son album (les autres se décalent).
+ * Changer d'album l'envoie à la fin du nouvel album, et l'ancien album se renumérote.
+ */
 export async function majMedia(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
     const { sb } = await exigerRole("editeur");
-    const categorie = texte(fd, "categorie", { requis: true, max: 20 });
+    const id = texte(fd, "id", { requis: true, max: 40 });
+    const { data: avant } = await sb.from("medias").select("type, categorie, ordre").eq("id", id).maybeSingle();
+    if (!avant) throw new ErreurSaisie("Ce média n'existe plus.");
+    const type = avant.type as "photo" | "video";
+    const categorie = type === "video" ? "galerie" : texte(fd, "categorie", { requis: true, max: 20 });
     if (!CATEGORIES.includes(categorie)) throw new ErreurSaisie("Album inconnu.");
-    verifierEcriture(await sb.from("medias").update({
+    const ancien: Groupe = { type, categorie: avant.categorie };
+    const nouveau: Groupe = { type, categorie };
+    const changeAlbum = ancien.categorie !== nouveau.categorie;
+
+    const champs: Record<string, unknown> = {
       alt: texte(fd, "alt", { requis: true, max: 600 }), credit: texte(fd, "credit", { max: 200 }), categorie,
-      publie: fd.get("publie") === "oui", ordre: nombre(fd, "ordre", { min: 0, max: 9999 }) ?? 0,
-    }).eq("id", texte(fd, "id", { requis: true, max: 40 })).select("id"));
-    revalidatePath("/admin/medias");
-    revalidatePath("/photos");
-    revalidatePath("/histoire");
-    return { ok: true, message: "Enregistré." };
+      publie: fd.get("publie") === "oui",
+    };
+    if (parAnnee(nouveau)) champs.ordre = nombre(fd, "ordre", { min: 1900, max: 2100 }) ?? avant.ordre;
+    else if (changeAlbum) champs.ordre = 99999; // à la fin du nouvel album, renuméroté juste après
+    verifierEcriture(await sb.from("medias").update(champs).eq("id", id).select("id"));
+
+    if (changeAlbum) {
+      await renumeroter(sb, ancien);
+      await renumeroter(sb, nouveau);
+    } else {
+      const position = nombre(fd, "ordre", { min: 1, max: 9999 });
+      await renumeroter(sb, nouveau, position ? { id, position } : undefined);
+    }
+    rafraichir();
+    return { ok: true, message: changeAlbum ? `Déplacée dans « ${ALBUMS[categorie]} », à la fin.` : "Enregistré." };
   });
 }
 
+/** Remplace le fichier d'une photo en gardant sa place, son album, sa description et son crédit (modifiables au passage). */
+export async function remplacerPhoto(fd: FormData): Promise<Resultat> {
+  return traiter(async () => {
+    const { sb } = await exigerRole("editeur");
+    const id = texte(fd, "id", { requis: true, max: 40 });
+    const fichier = fichierValide(fd.get("fichier"));
+    const { data: avant } = await sb.from("medias").select("type, categorie, chemin").eq("id", id).maybeSingle();
+    if (!avant) throw new ErreurSaisie("Cette photo n'existe plus.");
+    if (avant.type !== "photo") throw new ErreurSaisie("Seule une photo peut être remplacée par un fichier.");
+
+    const { chemin, url } = await televerserFichier(sb, avant.categorie, fichier);
+    const champs: Record<string, unknown> = { chemin, url, vignette: url };
+    const alt = texte(fd, "alt", { max: 600 });
+    const credit = texte(fd, "credit", { max: 200 });
+    if (alt) champs.alt = alt;
+    if (fd.has("credit")) champs.credit = credit;
+    const r = await sb.from("medias").update(champs).eq("id", id).select("id");
+    if (r.error) await sb.storage.from("medias").remove([chemin]);
+    verifierEcriture(r);
+    // L'ancien fichier ne sert plus : on l'efface du stockage
+    if (dansLeStockage(avant.chemin)) await sb.storage.from("medias").remove([avant.chemin]);
+    rafraichir();
+    return { ok: true, message: "Photo remplacée : même place, même album." };
+  });
+}
+
+/** Supprime une photo ou une vidéo; les suivantes de l'album remontent d'un rang. */
 export async function supprimerMedia(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
     const { sb } = await exigerRole("editeur");
-    const r = await sb.from("medias").delete().eq("id", texte(fd, "id", { requis: true, max: 40 })).select("chemin");
+    const r = await sb.from("medias").delete().eq("id", texte(fd, "id", { requis: true, max: 40 })).select("chemin, type, categorie");
     verifierEcriture(r);
-    const chemin = r.data![0].chemin as string;
-    // Les photos de départ (statique/…) vivent dans public/, pas dans le stockage
-    if (!chemin.startsWith("statique/") && !chemin.startsWith("video/")) await sb.storage.from("medias").remove([chemin]);
-    revalidatePath("/admin/medias");
-    revalidatePath("/photos");
-    revalidatePath("/histoire");
-    return { ok: true, message: "Supprimé." };
+    const m = r.data![0] as { chemin: string; type: "photo" | "video"; categorie: string };
+    if (dansLeStockage(m.chemin)) await sb.storage.from("medias").remove([m.chemin]);
+    await renumeroter(sb, { type: m.type, categorie: m.categorie });
+    rafraichir();
+    return { ok: true, message: "Supprimé. Les suivantes ont remonté d'un rang." };
   });
 }
