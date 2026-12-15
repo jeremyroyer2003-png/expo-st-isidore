@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { exigerRole, verifierEcriture } from "@/lib/admin";
 import { envoyerCourriel } from "@/lib/courriel";
 import * as G from "@/lib/courriel/gabarits";
@@ -218,7 +218,7 @@ export async function approuverRemisage(fd: FormData): Promise<Resultat> {
 // =====================================================================
 // Calendrier des salles
 // =====================================================================
-/** Ajoute des créneaux : une date, ou chaque jour de semaine choisi entre deux dates. */
+/** Ajoute des créneaux : une date, ou chaque journée entre deux dates. Remplace les créneaux libres qui chevauchent. */
 export async function ajouterCreneaux(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
     const { sb } = await exigerRole("editeur");
@@ -246,9 +246,43 @@ export async function ajouterCreneaux(fd: FormData): Promise<Resultat> {
     }
     if (!lignes.length) throw new ErreurSaisie("Aucune date ne correspond.");
     if (lignes.length > 500) throw new ErreurSaisie("Trop de créneaux d'un coup (500 au plus).");
-    verifierEcriture(await sb.from("creneaux_salle").insert(lignes).select("id"));
+    // Les nouveaux créneaux remplacent les anciens qui les chevauchent dans la même salle,
+    // sauf si l'ancien a une réservation (payée ou en paiement) : celui-là reste et le nouveau est sauté.
+    const { data: existants, error: errExistants } = await sb.from("creneaux_salle")
+      .select("id, salle_id, debut, fin, statut, reservations_salle(statut)")
+      .in("salle_id", salles)
+      .lt("debut", lignes[lignes.length - 1].fin)
+      .gt("fin", lignes[0].debut);
+    if (errExistants) throw errExistants;
+    const protege = (c: NonNullable<typeof existants>[number]) =>
+      ["retenu", "reserve"].includes(c.statut) || (c.reservations_salle as { statut: string }[]).some((r) => ["en_paiement", "confirmee"].includes(r.statut));
+    const aInserer: typeof lignes = [];
+    const aSupprimer = new Set<string>();
+    const aReutiliser: { id: string; ligne: (typeof lignes)[number] }[] = [];
+    let sautes = 0;
+    for (const l of lignes) {
+      const chevauche = (existants ?? []).filter((c) => c.salle_id === l.salle_id && c.debut < l.fin && c.fin > l.debut);
+      if (chevauche.some(protege)) { sautes++; continue; }
+      // Un ancien créneau qui a un historique (réservation annulée ou expirée) ne peut pas être effacé : on le réutilise.
+      const avecHistorique = chevauche.filter((c) => (c.reservations_salle as unknown[]).length && !aReutiliser.some((r) => r.id === c.id));
+      chevauche.filter((c) => !(c.reservations_salle as unknown[]).length).forEach((c) => aSupprimer.add(c.id));
+      if (avecHistorique.length) aReutiliser.push({ id: avecHistorique[0].id, ligne: l });
+      else aInserer.push(l);
+    }
+    if (aSupprimer.size) verifierEcriture(await sb.from("creneaux_salle").delete().in("id", [...aSupprimer]).in("statut", ["ouvert", "verrouille"]).select("id"));
+    for (const r of aReutiliser) {
+      verifierEcriture(await sb.from("creneaux_salle").update({ debut: r.ligne.debut, fin: r.ligne.fin, prix_cents: r.ligne.prix_cents, statut: "ouvert", retenu_jusqua: null }).eq("id", r.id).in("statut", ["ouvert", "verrouille"]).select("id"));
+    }
+    if (aInserer.length) verifierEcriture(await sb.from("creneaux_salle").insert(aInserer).select("id"));
     revalidatePath("/admin/calendrier");
-    return { ok: true, message: `${lignes.length} créneau${lignes.length > 1 ? "x" : ""} ajouté${lignes.length > 1 ? "s" : ""}.` };
+    revalidateTag("location", { expire: 0 });
+    const n = aInserer.length + aReutiliser.length;
+    const remplaces = aSupprimer.size + aReutiliser.length;
+    const pluriel = (k: number, mot: string) => `${k} ${mot}${k > 1 ? (mot.endsWith("eau") ? "x" : "s") : ""}`;
+    let message = `${pluriel(n, "créneau")} ajouté${n > 1 ? "s" : ""}.`;
+    if (remplaces) message += ` ${pluriel(remplaces, "ancien")} qui se chevauchai${remplaces > 1 ? "en" : ""}t remplacé${remplaces > 1 ? "s" : ""}.`;
+    if (sautes) message += ` ${sautes} sauté${sautes > 1 ? "s" : ""} : une réservation existe déjà à ce moment-là.`;
+    return { ok: true, message };
   });
 }
 
