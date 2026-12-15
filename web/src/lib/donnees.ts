@@ -33,7 +33,7 @@ export async function evenements(): Promise<{ annee: number; liste: Evenement[] 
 
 export async function galerie(): Promise<Media[]> {
   if (supabaseConfigure()) {
-    const { data } = await supabasePublic().from("medias").select("*").neq("categorie", "comites").order("ordre");
+    const { data } = await supabasePublic().from("medias").select("*").not("categorie", "in", "(comites,programmation)").order("ordre");
     if (data?.length) return data.map((m) => ({ ...m, vignette: m.vignette || m.url })) as Media[];
   }
   return galerieDepart as Media[];
@@ -62,4 +62,11 @@ export async function contenu(cle: string, defaut = ""): Promise<string> {
   if (!supabaseConfigure()) return defaut;
   const { data } = await supabasePublic().from("contenus").select("valeur").eq("cle", cle).maybeSingle();
   return data?.valeur ?? defaut;
+}
+
+/** Photos de bandeau choisies dans l'admin pour certaines journées de la programmation : { "2027-07-16": url }. */
+export async function bandeauxProgrammation(): Promise<Record<string, string>> {
+  if (!supabaseConfigure()) return {};
+  const { data } = await supabasePublic().from("contenus").select("cle, valeur").like("cle", "bandeau_programmation_%");
+  return Object.fromEntries((data ?? []).filter((c) => c.valeur).map((c) => [c.cle.replace("bandeau_programmation_", ""), c.valeur]));
 }

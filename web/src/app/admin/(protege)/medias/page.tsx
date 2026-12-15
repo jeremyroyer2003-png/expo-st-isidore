@@ -14,6 +14,7 @@ const OU: Record<string, string> = {
   tire: "Page Photos", animaux: "Page Photos", soirees: "Page Photos", kiosques: "Page Photos", galerie: "Page Photos",
   visiteurs: "Envoyées par les visiteurs : à trier, rien n'est public avant d'être déplacé dans un album",
   comites: "Page Notre histoire : la photo de l'année la plus récente est affichée",
+  programmation: "Page Programmation : photos téléversées pour des activités (pas montrées sur la page Photos)",
   videos: "Page Photos, section Vidéos",
 };
 

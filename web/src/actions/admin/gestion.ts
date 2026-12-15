@@ -325,6 +325,25 @@ export async function enregistrerEvenement(fd: FormData): Promise<Resultat> {
   });
 }
 
+/** Photo du bandeau d'une journée de la programmation (vide = automatique : l'activité vedette du jour). */
+export async function majBandeau(fd: FormData): Promise<Resultat> {
+  return traiter(async () => {
+    const { sb } = await exigerRole("editeur");
+    const jour = texte(fd, "jour", { requis: true, max: 10 });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(jour)) throw new ErreurSaisie("Vérifiez la date.");
+    const photo = texte(fd, "photo", { max: 400 });
+    const cle = `bandeau_programmation_${jour}`;
+    if (photo) {
+      verifierEcriture(await sb.from("contenus").upsert({ cle, libelle: `Photo du bandeau du ${jour} (programmation)`, valeur: photo }, { onConflict: "cle" }).select("cle"));
+    } else {
+      await sb.from("contenus").update({ valeur: "" }).eq("cle", cle);
+    }
+    revalidatePath("/admin/programmation");
+    revalidatePath("/programmation");
+    return { ok: true, message: photo ? "Photo du bandeau enregistrée." : "Bandeau remis en automatique." };
+  });
+}
+
 export async function supprimerEvenement(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
     const { sb } = await exigerRole("editeur");

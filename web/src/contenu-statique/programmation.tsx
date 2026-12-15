@@ -5,7 +5,7 @@ import type { Evenement } from "@/lib/donnees";
 
 export const meta = { titre: "Programmation – spectacles, jugements, tire et famille | Expo St-Isidore", description: "La programmation de l'Expo St-Isidore jour par jour : spectacles, jugements d'animaux, tire de tracteurs et activités familiales. Programmation 2027 à venir." };
 
-export default function PageProgrammation({ annee, evenements }: { annee: number; evenements: Evenement[] }) {
+export default function PageProgrammation({ annee, evenements, bandeaux }: { annee: number; evenements: Evenement[]; bandeaux?: Record<string, string> }) {
   return (
     <>
 
@@ -42,7 +42,7 @@ export default function PageProgrammation({ annee, evenements }: { annee: number
 
         <p className="note-prix masque-pendant-expo">Les prix sont indiqués quand ils avaient été publiés pour 2026. Aucune activité n&apos;avait été publiée le mercredi.</p>
 <p className="note-avant"><strong>Avant l&apos;Expo, le samedi 11 juillet 2026&nbsp;:</strong> tournoi de balle Conrad Fauchon, de 8&nbsp;h&nbsp;30 à 18&nbsp;h, au terrain de balle.</p>
-        <Programmation annee={annee} evenements={evenements} />
+        <Programmation annee={annee} evenements={evenements} bandeaux={bandeaux} />
 
       </div>
     </section>

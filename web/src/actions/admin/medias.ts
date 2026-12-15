@@ -186,3 +186,22 @@ export async function supprimerMedia(fd: FormData): Promise<Resultat> {
     return { ok: true, message: "Supprimé. Les suivantes ont remonté d'un rang." };
   });
 }
+
+/**
+ * Téléverse une photo depuis la programmation (sélecteur de photo de l'admin) et renvoie son adresse.
+ * Elle va dans l'album « Photos de la programmation », qui n'est pas montré sur la page Photos.
+ */
+export async function televerserPhotoProgrammation(fd: FormData): Promise<Resultat & { url?: string }> {
+  return traiter(async () => {
+    const { sb } = await exigerRole("editeur");
+    const fichier = fichierValide(fd.get("fichier"));
+    const alt = texte(fd, "alt", { max: 600 }) || "Photo d'une activité de la programmation";
+    const g: Groupe = { type: "photo", categorie: "programmation" };
+    const { chemin, url } = await televerserFichier(sb, "programmation", fichier);
+    const r = await sb.from("medias").insert({ chemin, type: "photo", url, vignette: url, alt, categorie: "programmation", credit: "", publie: true, ordre: await suivant(sb, g) }).select("id");
+    if (r.error) await sb.storage.from("medias").remove([chemin]);
+    verifierEcriture(r);
+    revalidatePath("/admin/medias");
+    return { ok: true, message: "Photo téléversée.", url };
+  });
+}

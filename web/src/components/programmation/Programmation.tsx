@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Evenement } from "@/lib/donnees";
 import { enCeMoment, instantQuebec, plageMinutes, telechargerIcs } from "./horaire";
+import { photoDuJour, photoEvenement } from "@/lib/photos-programmation";
 
 const CATEGORIES = [
   { cle: "tout", nom: "Tout" },
@@ -16,50 +17,14 @@ const CATEGORIES = [
 
 // Couleur et photo d'ambiance par catégorie. Photos propres à la programmation (page Facebook de l'Expo,
 // droits à confirmer) pour ne pas répéter celles de l'accueil; aucun enfant identifiable.
-const STYLE: Record<string, { fond: string; texte: string; photo: string }> = {
-  animaux: { fond: "bg-olive", texte: "text-encre", photo: "/images/photos/jugement-ayrshire-400.webp" },
-  tire: { fond: "bg-rouille", texte: "text-encre", photo: "/images/photos/tire-flammes-400.webp" },
-  spectacles: { fond: "bg-rouge", texte: "text-creme", photo: "/images/photos/spectacle-bras-leves-400.webp" },
-  famille: { fond: "bg-jean", texte: "text-encre", photo: "/images/photos/paon-400.webp" },
-  kiosques: { fond: "bg-moutarde", texte: "text-encre", photo: "/images/photos/bbq-poulet-400.webp" },
-  autres: { fond: "bg-kraft", texte: "text-encre", photo: "/images/photos/tracteur-balles-foin-400.webp" },
+const STYLE: Record<string, { fond: string; texte: string }> = {
+  animaux: { fond: "bg-olive", texte: "text-encre" },
+  tire: { fond: "bg-rouille", texte: "text-encre" },
+  spectacles: { fond: "bg-rouge", texte: "text-creme" },
+  famille: { fond: "bg-jean", texte: "text-encre" },
+  kiosques: { fond: "bg-moutarde", texte: "text-encre" },
+  autres: { fond: "bg-kraft", texte: "text-encre" },
 };
-
-// Photo propre à chaque activité, reconnue par son titre (la photo réglée dans l'admin a priorité,
-// la photo de catégorie ne sert qu'en dernier recours). L'ordre compte : le premier motif gagne
-// (« La Grand-Messe » est un spectacle, pas la messe du dimanche).
-// Photos de l'Expo (page Facebook, ancien site) quand elles existent; sinon photos libres de
-// Wikimedia Commons, créditées dans docs/CREDITS-PHOTOS.md. Plusieurs fichiers = une par jour.
-const PHOTOS_ACTIVITE: [RegExp, string[]][] = [
-  [/bingo/, ["bingo-soiree"]],
-  [/feux d.artifice/, ["feux-artifice"]],
-  [/cin[ée]ma/, ["cinema-exterieur"]],
-  [/chiens? de berger/, ["chiens-berger"]],
-  [/tonte/, ["preparation-genisse"]],
-  [/latino/, ["danse-latino"]],
-  [/pique-nique/, ["pique-nique-chapiteau"]],
-  [/mascotte/, ["mascottes"]],
-  [/place de la famille/, ["jeux-gonflables"]],
-  [/parcel/, ["parcelles-essai"]],
-  [/mini-tracteur/, ["tracteur-pedales"]],
-  [/tire de tracteurs/, ["tire-bleu-nuit", "tire-wild-thing", "tire-flammes", "tire-chrome"]],
-  [/grand-messe/, ["spectacle-scene"]],
-  [/\bmesse\b/, ["chapiteau-public"]],
-  [/danse country|dancers/, ["danse-country"]],
-  [/bar country/, ["soiree-saloon"]],
-  [/social/, ["bbq-saucisses"]],
-  [/jeunes [ée]leveurs/, ["holstein-arene"]],
-  [/championne/, ["holstein-championne"]],
-  [/jugement/, ["holstein-jugement"]],
-  [/kiosques/, ["kiosques-interieurs", "kiosques-allee"]],
-  [/agri.?culture/, ["agri-culture"]],
-  [/grill|bbq/, ["bbq-poulet"]],
-  [/beach/, ["spectacle-bras-leves"]],
-  [/lex roses/, ["spectacle-chapiteau"]],
-  [/that.?s hit/, ["spectacle-foule"]],
-  [/hit the road/, ["chapiteau-foule"]],
-  [/show|spectacle/, ["spectacle-scene"]],
-];
 
 // Photos libres (Wikimedia Commons) : le crédit est obligatoire (licences CC BY / CC BY-SA)
 const CREDITS_ILLUSTRATION = [
@@ -73,30 +38,6 @@ const CREDITS_ILLUSTRATION = [
   { sujet: "Tracteur à pédales", auteur: "inkknife_2000", licence: "CC BY-SA 2.0", page: "https://commons.wikimedia.org/wiki/File:Green_Spot_Farm,_Pedal_Tractor_10-26-13_(10561276776).jpg" },
 ];
 
-function photoActivite(e: Evenement, taille: 400 | 800): string | null {
-  const titre = e.titre.toLowerCase();
-  const regle = PHOTOS_ACTIVITE.find(([motif]) => motif.test(titre));
-  if (!regle) return null;
-  const fichiers = regle[1];
-  const fichier = fichiers[new Date(e.jour + "T12:00:00").getDate() % fichiers.length];
-  return `/images/photos/${fichier}-${taille}.webp`;
-}
-
-// Bandeau du jour : la photo de l'activité vedette de la journée (dans cet ordre de priorité)
-const VEDETTES = [/feux d.artifice/, /tire de tracteurs/, /jugement des bovins/, /chiens? de berger/, /bingo/, /danse country/];
-
-function photoDuJour(liste: Evenement[]): string {
-  for (const motif of VEDETTES) {
-    const e = liste.find((x) => motif.test(x.titre.toLowerCase()));
-    const photo = e && photoActivite(e, 800);
-    if (photo) return photo;
-  }
-  for (const e of liste) {
-    const photo = photoActivite(e, 800);
-    if (photo) return photo;
-  }
-  return "/images/photos/chapiteau-foule-800.webp";
-}
 
 function infosJour(iso: string) {
   const d = new Date(iso + "T12:00:00");
@@ -134,7 +75,7 @@ function Carte({ e, rang, aVenir }: { e: Evenement; rang: number; aVenir: boolea
   const cat = e.categories[0] ?? "autres";
   const s = STYLE[cat] ?? STYLE.autres;
   const [debut, fin] = e.heure.split(" à ");
-  const photo = e.photo || photoActivite(e, 800) || s.photo.replace("-400.", "-800.");
+  const photo = photoEvenement(e).url;
   return (
     <li
       className="anim-monter grid sm:grid-cols-[148px_1fr]"
@@ -208,7 +149,7 @@ function ListeJour({ liste, ici }: { liste: Evenement[]; ici: { jour: string } |
   );
 }
 
-export default function Programmation({ annee, evenements }: { annee: number; evenements: Evenement[] }) {
+export default function Programmation({ annee, evenements, bandeaux = {} }: { annee: number; evenements: Evenement[]; bandeaux?: Record<string, string> }) {
   const jours = useMemo(() => [...new Set(evenements.map((e) => e.jour))].sort(), [evenements]);
   // Hors Expo : on ouvre sur la journée la plus remplie (le premier jour n'a parfois qu'une activité)
   const plusRemplie = useMemo(() => jours.reduce((m, j) => (evenements.filter((e) => e.jour === j).length > evenements.filter((e) => e.jour === m).length ? j : m), jours[0]), [jours, evenements]);
@@ -361,7 +302,7 @@ export default function Programmation({ annee, evenements }: { annee: number; ev
           const liste = evenements.filter((e) => e.jour === j && filtres(e));
           if (!liste.length) return null;
           const d = infosJour(j);
-          const photo = photoDuJour(liste);
+          const photo = photoDuJour(evenements.filter((e) => e.jour === j), bandeaux[j]);
           return (
             <section key={`${j}-${filtre}`} className={semaine ? "mb-12 anim-monter" : sens === "suivant" ? "anim-mois-suivant" : "anim-mois-precedent"} aria-label={`${d.nom} ${d.num} ${d.mois}`}>
               {/* Bandeau du jour : photo + grande date d'affiche */}
