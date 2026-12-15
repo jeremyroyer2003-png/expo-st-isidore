@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { exigerRole, verifierEcriture } from "@/lib/admin";
+import { exigerRole, verifierEcriture, type Role } from "@/lib/admin";
 import { supabaseService, supabaseSession } from "@/lib/supabase/serveur";
 import { courriel, ErreurSaisie, texte, traiter, type Resultat } from "@/lib/validation";
 
@@ -12,20 +12,28 @@ export async function deconnexion() {
   redirect("/admin/connexion");
 }
 
-const ROLES = ["super_admin", "editeur", "lecteur"];
+const ROLES = ["super_admin", "gestionnaire", "editeur", "lecteur"];
+
+/** Le gestionnaire gère les comptes, mais ne touche jamais à un super-admin et n'en nomme pas. */
+function verifierPermis(qui: Role, cibleRole: string | null, nouveauRole?: string) {
+  if (qui === "super_admin") return;
+  if (cibleRole === "super_admin") throw new ErreurSaisie("Seul un super-admin peut modifier ou supprimer le compte d'un super-admin.");
+  if (nouveauRole === "super_admin") throw new ErreurSaisie("Seul un super-admin peut nommer un autre super-admin.");
+}
 
 /**
- * Super-admin seulement : crée un compte admin avec un mot de passe temporaire.
+ * Gestionnaire ou super-admin : crée un compte admin avec un mot de passe temporaire.
  * La création d'utilisateur exige la clé service; on vérifie donc le rôle AVANT, avec la session.
  */
 export async function creerCompte(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    await exigerRole("super_admin");
+    const { role: qui } = await exigerRole("gestionnaire");
     const c = courriel(fd);
     const nom = texte(fd, "nom", { requis: true, max: 120 });
     const role = texte(fd, "role", { requis: true, max: 20 });
     const mdp = texte(fd, "motdepasse", { requis: true, max: 200 });
     if (!ROLES.includes(role)) throw new ErreurSaisie("Rôle inconnu.");
+    verifierPermis(qui, null, role);
     if (mdp.length < 10) throw new ErreurSaisie("Le mot de passe temporaire doit avoir au moins 10 caractères.");
 
     const service = supabaseService();
@@ -43,12 +51,15 @@ export async function creerCompte(fd: FormData): Promise<Resultat> {
 
 export async function changerRole(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { sb, userId } = await exigerRole("super_admin");
+    const { sb, userId, role: qui } = await exigerRole("gestionnaire");
     const id = texte(fd, "id", { requis: true, max: 40 });
     const role = texte(fd, "role", { requis: true, max: 20 });
     if (!ROLES.includes(role)) throw new ErreurSaisie("Rôle inconnu.");
-    if (id === userId && role !== "super_admin") throw new ErreurSaisie("Vous ne pouvez pas retirer votre propre rôle de super-admin.");
-    // Passe par la session : la RLS (profils_super) le permet seulement au super-admin
+    if (id === userId) throw new ErreurSaisie("Vous ne pouvez pas changer votre propre rôle.");
+    const { data: cible } = await supabaseService().from("profils").select("role").eq("id", id).maybeSingle();
+    if (!cible) throw new ErreurSaisie("Compte introuvable.");
+    verifierPermis(qui, cible.role, role);
+    // Passe par la session : la RLS (profils_super, profils_gestionnaire) refuse aussi ce qui n'est pas permis
     verifierEcriture(await sb.from("profils").update({ role }).eq("id", id).select("id"));
     revalidatePath("/admin/utilisateurs");
     return { ok: true, message: "Rôle modifié." };
@@ -57,10 +68,13 @@ export async function changerRole(fd: FormData): Promise<Resultat> {
 
 export async function supprimerCompte(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { userId } = await exigerRole("super_admin");
+    const { userId, role: qui } = await exigerRole("gestionnaire");
     const id = texte(fd, "id", { requis: true, max: 40 });
     if (id === userId) throw new ErreurSaisie("Vous ne pouvez pas supprimer votre propre compte.");
-    const { error } = await supabaseService().auth.admin.deleteUser(id);
+    const service = supabaseService();
+    const { data: cible } = await service.from("profils").select("role").eq("id", id).maybeSingle();
+    verifierPermis(qui, cible?.role ?? null);
+    const { error } = await service.auth.admin.deleteUser(id);
     if (error) throw error;
     revalidatePath("/admin/utilisateurs");
     return { ok: true, message: "Compte supprimé." };

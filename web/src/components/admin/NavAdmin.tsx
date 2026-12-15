@@ -57,7 +57,7 @@ export default function NavAdmin({ role, aFaire = {}, children }: { role: Role; 
       <div id="menu-admin" className={`${ouvert ? "block" : "hidden"} lg:block`}>
         <nav aria-label="Administration" className="p-3 grid gap-4">
           {GROUPES.map((g) => {
-            const liens = g.liens.filter((l) => !l.superAdmin || role === "super_admin");
+            const liens = g.liens.filter((l) => !l.superAdmin || role === "super_admin" || role === "gestionnaire");
             if (!liens.length) return null;
             return (
               <div key={g.titre}>
