@@ -9,6 +9,15 @@ import { ErreurSaisie, traiter, type Resultat } from "@/lib/validation";
 
 type AbonnementNavigateur = { endpoint: string; keys: { p256dh: string; auth: string } };
 
+// Table absente (migration 0006 pas encore exécutée) : un message clair plutôt que « L'envoi n'a pas fonctionné »
+function verifier(e: { code?: string; message: string } | null) {
+  if (!e) return;
+  if (e.code === "PGRST205" || e.code === "42P01") {
+    throw new ErreurSaisie("La base n'a pas encore les tables des avis : exécutez la migration 0006_avis_responsables.sql dans Supabase (SQL Editor), puis réessayez.");
+  }
+  throw e;
+}
+
 /** Garde l'appareil courant de l'admin connecté (appelé après « Autoriser les notifications »). */
 export async function enregistrerAppareil(abo: AbonnementNavigateur, appareil: string): Promise<Resultat> {
   return traiter(async () => {
@@ -17,7 +26,7 @@ export async function enregistrerAppareil(abo: AbonnementNavigateur, appareil: s
     const r = await sb.from("abonnements_push").upsert({
       profil_id: profil.id, endpoint: abo.endpoint, p256dh: abo.keys.p256dh, auth: abo.keys.auth, appareil: appareil.slice(0, 120),
     }, { onConflict: "endpoint" });
-    if (r.error) throw r.error;
+    verifier(r.error);
     revalidatePath("/admin/responsables");
     return { ok: true, message: "Cet appareil recevra les avis de vos sections." };
   });
@@ -55,10 +64,10 @@ export async function majResponsables(fd: FormData): Promise<Resultat> {
       return { section, profil_id };
     }).filter((l) => l.section in SECTIONS && /^[0-9a-f-]{36}$/.test(l.profil_id)) as { section: Section; profil_id: string }[];
     const efface = await sb.from("responsables_sections").delete().in("section", Object.keys(SECTIONS));
-    if (efface.error) throw efface.error;
+    verifier(efface.error);
     if (lignes.length) {
       const r = await sb.from("responsables_sections").insert(lignes);
-      if (r.error) throw r.error;
+      verifier(r.error);
     }
     revalidatePath("/admin/responsables");
     return { ok: true, message: "Responsables enregistrés." };
