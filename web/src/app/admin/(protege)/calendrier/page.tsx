@@ -52,7 +52,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   ];
   while (cases.length % 7) cases.push(null);
   const verrouille = (j: string) => (verrous ?? []).some((v) => v.jour === j && (!filtre || !v.salle_id || v.salle_id === filtre));
-  const jours = jourChoisi ? [[jourChoisi, parJour.get(jourChoisi) ?? []] as const] : [...parJour.entries()];
+  // Sous la grille : seulement la journée active (celle cliquée, sinon aujourd'hui si on est dans le mois courant)
+  const jourActif = jourChoisi ?? (auj.startsWith(mois) ? auj : undefined);
+  const creneauxJour = jourActif ? parJour.get(jourActif) ?? [] : [];
 
   return (
     <>
@@ -108,18 +110,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
           </ul>
 
           <h3 className="font-etiquette font-extrabold text-[19px] mb-2 first-letter:uppercase">
-            {jourChoisi ? dateLongue(jourChoisi + "T12:00:00") : "Tous les créneaux du mois"}
-            {jourChoisi && <a href={lien({ jour: "" })} className="ml-3 text-[14px] font-normal underline">Voir tout le mois</a>}
+            {jourActif ? <>{dateLongue(jourActif + "T12:00:00")} {verrouille(jourActif) && <Statut s="verrouille" />}</> : "Cliquez un jour pour voir ses créneaux"}
           </h3>
-          {!parJour.size && !jourChoisi && <p className="text-gris-brun">Aucun créneau ce mois-ci. Ajoutez-en avec le formulaire.</p>}
-          {jourChoisi && !parJour.get(jourChoisi)?.length && <p className="text-gris-brun">Aucun créneau ce jour-là.{edition && " Le formulaire « Ajouter des créneaux » est déjà réglé sur cette date."}</p>}
+          {jourActif && !creneauxJour.length && <p className="text-gris-brun">Aucun créneau ce jour-là.</p>}
           <ul className="grid gap-3">
-            {jours.filter(([, cs]) => cs.length).map(([j, cs]) => {
+            {(creneauxJour.length ? [[jourActif!, creneauxJour] as const] : []).map(([j, cs]) => {
               const bloque = verrouille(j);
               return (
                 <li key={j} className={`border-2 border-encre p-3 ${bloque ? "bg-[repeating-linear-gradient(135deg,#FBF6EC_0_8px,#E8D9BA_8px_12px)]" : "bg-white"}`}>
-                  <p className="font-etiquette font-extrabold text-[18px] first-letter:uppercase">{dateLongue(cs[0].debut)} {bloque && <Statut s="verrouille" />}</p>
-                  <ul className="mt-2 grid gap-2">
+                  <ul className="grid gap-2">
                     {cs.map((c) => {
                       const resa = (c.reservations_salle as { nom: string; statut: string }[]).find((r) => ["confirmee", "en_paiement"].includes(r.statut));
                       return (
