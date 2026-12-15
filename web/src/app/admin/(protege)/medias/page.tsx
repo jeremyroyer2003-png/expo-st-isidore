@@ -1,4 +1,4 @@
-import Link from "next/link";
+import FiltresMedias from "@/components/admin/FiltresMedias";
 import FormAction from "@/components/admin/FormAction";
 import { ajouterVideo, majMedia, remplacerPhoto, supprimerMedia, televerserPhoto } from "@/actions/admin/medias";
 import { Carte, champCls, etiquetteCls, LectureSeule, Titre } from "@/components/admin/ui";
@@ -46,8 +46,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ a
     })
     .filter((g) => album !== "tout" || g.total > 0);
 
-  const lien = (a: string, e: string) => `?album=${a}&etat=${e}`;
-  const pastille = (actif: boolean) => `min-h-[36px] inline-flex items-center px-3 border-2 border-encre font-etiquette font-bold text-[13px] uppercase tracking-wide no-underline ${actif ? "bg-encre text-creme" : "bg-[#FBF6EC] text-encre hover:bg-kraft"}`;
   const nbParCle = (c: string) => tous.filter((m) => cleDe(m) === c).length;
 
   return (
@@ -55,20 +53,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ a
       <Titre sous="Les photos sont numérotées 1, 2, 3… dans chaque album : la 1re est la couverture de l'album sur la page Photos. Une nouvelle photo va à la fin; une photo effacée fait remonter les suivantes. Pas de photos d'enfants identifiables, et seulement des photos dont l'Expo a les droits.">Médiathèque</Titre>
       {!edition && <LectureSeule />}
 
-      {/* Filtres : un album à la fois, publiées ou cachées */}
-      <nav aria-label="Filtrer la médiathèque" className="mb-5 grid gap-2">
-        <div className="flex flex-wrap gap-1.5">
-          <Link href={lien("tout", etat)} className={pastille(album === "tout")}>Tous ({tous.length})</Link>
-          {cles.filter((c) => nbParCle(c) > 0 || c === album).map((c) => (
-            <Link key={c} href={lien(c, etat)} className={pastille(album === c)}>{nomDe(c)} ({nbParCle(c)})</Link>
-          ))}
-        </div>
-        <div className="flex flex-wrap gap-1.5">
-          {([["toutes", "Toutes"], ["publiees", "Publiées"], ["cachees", "Cachées"]] as const).map(([v, t]) => (
-            <Link key={v} href={lien(album, v)} className={pastille(etat === v)}>{t}</Link>
-          ))}
-        </div>
-      </nav>
+      {/* Filtres : deux listes déroulantes (album, état) */}
+      <FiltresMedias album={album} etat={etat} albums={cles.filter((c) => nbParCle(c) > 0 || c === album).map((c) => ({ cle: c, nom: nomDe(c), nb: nbParCle(c) }))} />
 
       {edition && (
         <details className="mb-6 border-2 border-encre bg-[#FBF6EC]">
