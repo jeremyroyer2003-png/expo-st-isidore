@@ -228,7 +228,6 @@ export async function ajouterCreneaux(fd: FormData): Promise<Resultat> {
     const au = texte(fd, "au", { max: 10 }) || du;
     const debut = texte(fd, "debut", { requis: true, max: 5 });
     const fin = texte(fd, "fin", { requis: true, max: 5 });
-    const jours = fd.getAll("jour").map(Number);
     const prix = dollars(fd, "prix", false);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(du) || !/^\d{4}-\d{2}-\d{2}$/.test(au) || au < du) throw new ErreurSaisie("Vérifiez les dates.");
     if (!/^\d{2}:\d{2}$/.test(debut) || !/^\d{2}:\d{2}$/.test(fin)) throw new ErreurSaisie("Vérifiez les heures.");
@@ -242,7 +241,6 @@ export async function ajouterCreneaux(fd: FormData): Promise<Resultat> {
     const lignes: { salle_id: string; debut: string; fin: string; prix_cents: number | null }[] = [];
     for (let d = new Date(du + "T12:00:00Z"); d <= new Date(au + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + 1)) {
       const jour = d.toISOString().slice(0, 10);
-      if (du !== au && jours.length && !jours.includes(d.getUTCDay())) continue;
       const lendemain = new Date(d.getTime() + 864e5).toISOString().slice(0, 10);
       for (const s of salles) lignes.push({ salle_id: s, debut: instant(jour, debut), fin: instant(fin <= debut ? lendemain : jour, fin), prix_cents: prix });
     }

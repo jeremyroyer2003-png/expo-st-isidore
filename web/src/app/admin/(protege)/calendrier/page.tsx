@@ -159,14 +159,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
                 </fieldset>
                 <div className="grid grid-cols-2 gap-3">
                   <label><span className={etiquetteCls}>Du</span><input key={jourChoisi} type="date" name="du" required min={auj} defaultValue={jourChoisi && jourChoisi >= auj ? jourChoisi : undefined} className={champCls} /></label>
-                  <label><span className={etiquetteCls}>Au (facultatif)</span><input type="date" name="au" min={auj} className={champCls} /></label>
+                  <label><span className={etiquetteCls}>Au (vide = une seule journée)</span><input type="date" name="au" min={auj} className={champCls} /></label>
                   <label><span className={etiquetteCls}>De</span><input type="time" name="debut" required defaultValue="17:00" className={champCls} /></label>
                   <label><span className={etiquetteCls}>À</span><input type="time" name="fin" required defaultValue="01:00" className={champCls} /></label>
                 </div>
-                <fieldset>
-                  <legend className={etiquetteCls}>Jours (si plusieurs dates)</legend>
-                  <div className="flex flex-wrap gap-3">{JOURS.map(([v, t]) => <label key={v} className="flex items-center gap-1 min-h-[40px]"><input type="checkbox" name="jour" value={v} defaultChecked={v === "5" || v === "6"} /> {t}</label>)}</div>
-                </fieldset>
                 <label><span className={etiquetteCls}>Prix particulier ($, facultatif)</span><input type="number" name="prix" step="0.01" min={0} className={champCls} placeholder="Vide = prix de la salle" /></label>
               </FormAction>
             </Carte>
