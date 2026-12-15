@@ -74,3 +74,17 @@ export async function majResponsables(fd: FormData): Promise<Resultat> {
     return { ok: true, message: "Responsabilités enregistrées." };
   });
 }
+
+/** Allume ou éteint une seule responsabilité (étiquette cliquée dans la page Équipe), enregistrée tout de suite. */
+export async function basculerResponsabilite(section: string, profilId: string, actif: boolean): Promise<Resultat> {
+  return traiter(async () => {
+    const { sb } = await exigerRole("gestionnaire");
+    if (!(section in SECTIONS) || !/^[0-9a-f-]{36}$/.test(profilId)) throw new ErreurSaisie("Section ou membre inconnu.");
+    const r = actif
+      ? await sb.from("responsables_sections").upsert({ section, profil_id: profilId }, { onConflict: "section,profil_id" })
+      : await sb.from("responsables_sections").delete().eq("section", section).eq("profil_id", profilId);
+    verifier(r.error);
+    revalidatePath("/admin/utilisateurs");
+    return { ok: true };
+  });
+}
