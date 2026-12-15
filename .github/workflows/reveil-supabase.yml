@@ -1,0 +1,50 @@
+# Réveil quotidien de Supabase (point 32 du plan).
+# Le forfait gratuit de Supabase met la base en pause après environ 7 jours sans activité. Cette tâche lit
+# une ligne de la base une fois par jour : la base reste éveillée toute l'année, même sans visiteurs.
+# Elle sert aussi d'alarme : si la lecture échoue, la tâche est en échec et GitHub envoie un courriel.
+#
+# Réglages à faire une fois dans GitHub (Settings > Secrets and variables > Actions > New repository secret) :
+#   SUPABASE_URL       : l'adresse du projet Supabase (NEXT_PUBLIC_SUPABASE_URL dans web/.env.local)
+#   SUPABASE_ANON_KEY  : la clé publique « anon » (NEXT_PUBLIC_SUPABASE_ANON_KEY dans web/.env.local)
+# La clé « anon » suffit : elle ne lit que ce que le public peut déjà voir. Ne jamais mettre la clé service_role ici.
+
+name: Réveil de Supabase
+
+on:
+  schedule:
+    # Tous les jours à 9 h 17 UTC (4 h 17 ou 5 h 17 au Québec, selon l'heure avancée)
+    - cron: "17 9 * * *"
+  # Bouton « Run workflow » dans l'onglet Actions, pour tester à la main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reveil:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Lire une ligne de la base
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::error::Les secrets SUPABASE_URL et SUPABASE_ANON_KEY ne sont pas réglés dans GitHub."
+            exit 1
+          fi
+          # Trois essais, au cas où la base se réveille lentement
+          for essai in 1 2 3; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 \
+              -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+              "$SUPABASE_URL/rest/v1/emplacements_kiosque?select=code&limit=1")
+            if [ "$code" = "200" ]; then
+              echo "Supabase répond (essai $essai) : la base reste éveillée."
+              exit 0
+            fi
+            echo "Essai $essai : réponse $code, nouvel essai dans 30 s."
+            sleep 30
+          done
+          echo "::error::Supabase ne répond pas après 3 essais. Vérifier le projet dans supabase.com (en pause ?)."
+          exit 1
