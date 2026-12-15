@@ -150,9 +150,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
                           {edition && c.statut === "ouvert" && (
                             <>
                               <FormAction action={basculerCreneau} bouton="Supprimer" style="danger" enLigne confirmer="Supprimer ce créneau?"><input type="hidden" name="id" value={c.id} /><input type="hidden" name="action" value="supprimer" /></FormAction>
-                              <details className="basis-full">
-                                <summary className="cursor-pointer w-fit px-3 min-h-[40px] inline-flex items-center border-2 border-encre bg-[#FBF6EC] font-etiquette font-bold uppercase text-[14px]">Verrouiller ce créneau…</summary>
-                                <div className="mt-2 border-2 border-encre bg-[#FBF6EC] p-3">
+                              <details className="relative">
+                                <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden px-3 min-h-[40px] inline-flex items-center border-2 border-encre bg-[#FBF6EC] font-etiquette font-bold uppercase text-[14px]">Verrouiller</summary>
+                                <div className="absolute right-0 z-20 mt-2 w-[min(88vw,440px)] border-2 border-encre bg-[#FBF6EC] p-3 shadow-affiche-sm">
                                   <FormAction action={basculerCreneau} bouton="Verrouiller" style="danger">
                                     <input type="hidden" name="id" value={c.id} /><input type="hidden" name="action" value="verrouiller" />
                                     <div className="grid sm:grid-cols-2 gap-3">
