@@ -12,6 +12,7 @@ import { journaliser, type TypeJournal } from "@/lib/journal";
 import { stripe } from "@/lib/stripe";
 import { supabaseService } from "@/lib/supabase/serveur";
 import { completerEmplacement, completerEmplacements } from "@/lib/kiosques";
+import { aviser } from "@/lib/avis";
 
 export type Recapitulatif = {
   titre: string; lignes: [string, string][]; message: string;
@@ -21,7 +22,6 @@ export type Recapitulatif = {
   liens?: { texte: string; url: string }[];
 };
 
-const admin = (g: G.Gabarit) => envoyerCourriel({ a: env.courrielAdmin, ...g });
 
 /** Passe le paiement à « payé ». Renvoie false s'il l'était déjà (rien d'autre à faire). */
 async function marquerPaye(sessionId: string, paymentIntent: string | null): Promise<{ id: string; objet_type: string; objet_id: string; montant_cents: number } | null> {
@@ -97,7 +97,8 @@ async function appliquer(p: { id: string; objet_type: string; objet_id: string; 
       // Paiement arrivé après l'expiration de la retenue et la date reprise : remboursement complet
       if (paymentIntent) await stripe().refunds.create({ payment_intent: paymentIntent, reason: "duplicate" });
       await sb.from("paiements").update({ statut: "rembourse", rembourse_cents: p.montant_cents }).eq("id", p.id);
-      await admin(G.paiementRecuAdmin("remboursé automatiquement (date déjà prise)", [["Client", r.nom], ["Courriel", r.courriel], ["Montant", argent(p.montant_cents)]]));
+      await aviser("location", G.paiementRecuAdmin("remboursé automatiquement (date déjà prise)", [["Client", r.nom], ["Courriel", r.courriel], ["Montant", argent(p.montant_cents)]]),
+        { titre: "Paiement de salle remboursé", corps: `${r.nom} : la date était déjà prise, ${argent(p.montant_cents)} remboursé`, url: "/admin/reservations" });
       return;
     }
     await sb.from("reservations_salle").update({ statut: "confirmee" }).eq("id", r.id);
@@ -106,14 +107,16 @@ async function appliquer(p: { id: string; objet_type: string; objet_id: string; 
     const frais = await fraisAnnulation(sb, "salle");
     await Promise.all([
       envoyerCourriel({ a: r.courriel, ...G.salleConfirmee({ ...commun, lienAnnulation: lienAnnulationSalle(r.id), frais, delaiHeures: DELAI_ANNULATION_HEURES }) }),
-      admin(G.salleConfirmeeAdmin({ ...commun, courriel: r.courriel, telephone: r.telephone, type: r.type_evenement, personnes: r.personnes ? String(r.personnes) : "—" })),
+      aviser("location", G.salleConfirmeeAdmin({ ...commun, courriel: r.courriel, telephone: r.telephone, type: r.type_evenement, personnes: r.personnes ? String(r.personnes) : "—" }),
+        { titre: "Salle réservée et payée", corps: `${r.nom} : ${commun.salle}, ${commun.date}`, url: "/admin/reservations" }),
     ]);
   } else if (p.objet_type === "danse") {
     const { data: i } = await sb.from("inscriptions_danse").update({ statut: "payee" }).eq("id", p.objet_id).select("*, prix(libelle)").single();
     const forfait = (i.prix as { libelle: string }).libelle;
     await Promise.all([
       envoyerCourriel({ a: i.courriel, ...G.danseConfirmee({ nom: i.nom, forfait, personnes: i.personnes, montant: i.montant_cents }) }),
-      admin(G.danseAdmin([["Nom", i.nom], ["Forfait", forfait], ["Personnes", String(i.personnes)], ["Téléphone", i.telephone], ["Courriel", i.courriel], ["Payé", argent(i.montant_cents)]])),
+      aviser("danse", G.danseAdmin([["Nom", i.nom], ["Forfait", forfait], ["Personnes", String(i.personnes)], ["Téléphone", i.telephone], ["Courriel", i.courriel], ["Payé", argent(i.montant_cents)]]),
+        { titre: "Inscription à la danse payée", corps: `${i.nom} : ${forfait}, ${i.personnes} pers.`, url: "/admin/danse" }),
     ]);
   } else if (p.objet_type === "kiosque") {
     const { data: brut } = await sb.from("demandes_kiosque").update({ statut: "confirmee" }).eq("id", p.objet_id).select("*, emplacements_kiosque(code)").single();
@@ -121,13 +124,15 @@ async function appliquer(p: { id: string; objet_type: string; objet_id: string; 
     const code = d.codes;
     await Promise.all([
       envoyerCourriel({ a: d.courriel, ...G.kiosqueConfirme({ nom: d.nom, quoi: code ? (d.nbEmplacements > 1 ? `les emplacements ${code.replace(/ \+ /g, ", ")}` : `l'emplacement ${code}`) : "votre kiosque extérieur", montant: p.montant_cents, suivi: lienSuivi("kiosque", d.id) }) }),
-      admin(G.paiementRecuAdmin(`${d.nbEmplacements > 1 ? "kiosques" : "kiosque"} ${code || "extérieur"}`, [["Entreprise", d.entreprise], ["Contact", d.nom], ["Payé", argent(p.montant_cents)]])),
+      aviser("kiosques", G.paiementRecuAdmin(`${d.nbEmplacements > 1 ? "kiosques" : "kiosque"} ${code || "extérieur"}`, [["Entreprise", d.entreprise], ["Contact", d.nom], ["Payé", argent(p.montant_cents)]]),
+        { titre: "Kiosque payé", corps: `${d.entreprise} : ${code || "extérieur"}, ${argent(p.montant_cents)}`, url: "/admin/kiosques" }),
     ]);
   } else if (p.objet_type === "remisage") {
     const { data: d } = await sb.from("demandes_remisage").update({ statut: "depot_paye" }).eq("id", p.objet_id).select("*").single();
     await Promise.all([
       envoyerCourriel({ a: d.courriel, ...G.remisageDepotPaye({ nom: d.nom, depot: p.montant_cents, suivi: lienSuivi("remisage", d.id) }) }),
-      admin(G.paiementRecuAdmin("dépôt de remisage", [["Nom", d.nom], ["Véhicule", d.type_vehicule], ["Téléphone", d.telephone], ["Dépôt", argent(p.montant_cents)]])),
+      aviser("remisage", G.paiementRecuAdmin("dépôt de remisage", [["Nom", d.nom], ["Véhicule", d.type_vehicule], ["Téléphone", d.telephone], ["Dépôt", argent(p.montant_cents)]]),
+        { titre: "Dépôt de remisage payé", corps: `${d.nom} : ${d.type_vehicule}, ${argent(p.montant_cents)}`, url: "/admin/remisage" }),
     ]);
   }
 }

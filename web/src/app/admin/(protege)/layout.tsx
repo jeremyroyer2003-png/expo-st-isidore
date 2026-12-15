@@ -4,7 +4,13 @@ import { exigerAdmin, NOMS_ROLES } from "@/lib/admin";
 import NavAdmin from "@/components/admin/NavAdmin";
 import { deconnexion } from "@/actions/admin/comptes";
 
-export const metadata: Metadata = { title: { default: "Administration", template: "%s · Admin Expo" }, robots: { index: false } };
+// L'admin s'installe comme application sur le cellulaire (« Expo admin ») pour recevoir les avis de ses sections
+export const metadata: Metadata = {
+  title: { default: "Administration", template: "%s · Admin Expo" }, robots: { index: false },
+  manifest: "/admin.webmanifest",
+  appleWebApp: { capable: true, title: "Expo admin", statusBarStyle: "black-translucent" },
+  icons: { apple: "/images/admin-icone-192.png" },
+};
 export const dynamic = "force-dynamic";
 
 export default async function LayoutAdmin({ children }: { children: React.ReactNode }) {

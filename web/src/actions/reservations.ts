@@ -9,6 +9,7 @@ import { lienSuivi } from "@/lib/suivi";
 import { estHiver } from "@/lib/saison";
 import { supabaseService } from "@/lib/supabase/serveur";
 import { revalidateTag } from "next/cache";
+import { aviser } from "@/lib/avis";
 import {
   consentement, courriel, ErreurSaisie, estRobot, nombre, telephone, texte, traiter, type Resultat,
 } from "@/lib/validation";
@@ -28,7 +29,6 @@ async function prixPayable(cle: string) {
   return data as { cle: string; libelle: string; montant_cents: number; description: string };
 }
 
-const admin = (g: G.Gabarit) => envoyerCourriel({ a: env.courrielAdmin, ...g });
 
 // =====================================================================
 // 4e. Remisage d'hiver : demande -> approbation (admin) -> dépôt
@@ -63,10 +63,10 @@ export async function demanderRemisage(fd: FormData): Promise<Resultat> {
     const vehicule = type + (modele ? ` · ${modele}` : "");
     await Promise.all([
       envoyerCourriel({ a: c, ...G.remisageRecu({ nom, vehicule, longueur: `${longueur} pi`, suivi: lienSuivi("remisage", dem.id) }) }),
-      admin(G.remisageRecuAdmin([
+      aviser("remisage", G.remisageRecuAdmin([
         ["Véhicule", vehicule], ["Dimensions", `${longueur} × ${largeur} × ${hauteur} pi`], ["Entrée", entree || "—"],
         ["Nom", nom], ["Téléphone", tel], ["Courriel", c], ["Commentaires", commentaires || "—"],
-      ])),
+      ]), { titre: "Nouvelle demande de remisage", corps: `${nom} : ${vehicule}, ${longueur} pi`, url: "/admin/remisage" }),
     ]);
     return { ok: true };
   }, "418 882-9619");
@@ -177,10 +177,10 @@ export async function demanderKiosqueInterieur(fd: FormData): Promise<Resultat> 
     if (error) throw error;
     await Promise.all([
       envoyerCourriel({ a: c, ...G.kiosqueRecu({ nom, type: "interieur", emplacement: codes, suivi: lienSuivi("kiosque", dem.id) }) }),
-      admin(G.kiosqueRecuAdmin([
+      aviser("kiosques", G.kiosqueRecuAdmin([
         ["Type", "Intérieur (palais des commerces)"], [ids.length > 1 ? `Emplacements (${ids.length})` : "Emplacement", codes], ["Entreprise", entreprise],
         ["Contact", nom], ["Téléphone", tel], ["Courriel", c], ["Produits", description], ["Besoins", besoins || "—"],
-      ])),
+      ]), { titre: "Nouvelle demande de kiosque", corps: `${entreprise} : ${ids.length > 1 ? "emplacements" : "emplacement"} ${codes}`, url: "/admin/kiosques" }),
     ]);
     return { ok: true };
   }, "418 386-0484");
@@ -207,10 +207,10 @@ export async function demanderKiosqueExterieur(fd: FormData): Promise<Resultat> 
     if (error) throw error;
     await Promise.all([
       envoyerCourriel({ a: c, ...G.kiosqueRecu({ nom, type: "exterieur", suivi: lienSuivi("kiosque", dem.id) }) }),
-      admin(G.kiosqueRecuAdmin([
+      aviser("kiosques", G.kiosqueRecuAdmin([
         ["Type", "Extérieur"], ["Entreprise", entreprise], ["Contact", nom], ["Téléphone", tel], ["Courriel", c],
         ["Ce qui sera exposé", description], ["Espace et besoins", besoins || "—"],
-      ])),
+      ]), { titre: "Nouvelle demande de kiosque extérieur", corps: `${entreprise} (${nom})`, url: "/admin/kiosques" }),
     ]);
     return { ok: true };
   }, "418 386-0484");

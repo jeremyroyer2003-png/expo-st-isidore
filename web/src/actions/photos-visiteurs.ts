@@ -13,6 +13,7 @@ import { accuseMessage, messageRecu } from "@/lib/courriel/gabarits";
 import { env, supabaseConfigure } from "@/lib/env";
 import { supabaseService } from "@/lib/supabase/serveur";
 import { consentement, courriel, ErreurSaisie, estRobot, texte, traiter, type Resultat } from "@/lib/validation";
+import { aviser } from "@/lib/avis";
 
 const MAX_PHOTOS = 10;
 const TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
@@ -82,13 +83,10 @@ export async function confirmerEnvoiPhotos(fd: FormData): Promise<Resultat> {
     });
 
     await Promise.all([
-      envoyerCourriel({
-        a: env.courrielAdmin,
-        ...messageRecu("Photos de visiteurs", [
-          ["Nom (crédit)", nom], ["Courriel", c], ["Photos", String(recus.length)], ["Message", message || "—"],
-          ["À faire", "Médiathèque, album « Photos des visiteurs » : décrire chaque photo, vérifier qu'aucun enfant n'est reconnaissable, puis publier dans le bon album."],
-        ]),
-      }),
+      aviser("photos", messageRecu("Photos de visiteurs", [
+        ["Nom (crédit)", nom], ["Courriel", c], ["Photos", String(recus.length)], ["Message", message || "—"],
+        ["À faire", "Médiathèque, album « Photos des visiteurs » : décrire chaque photo, vérifier qu'aucun enfant n'est reconnaissable, puis publier dans le bon album."],
+      ]), { titre: "Photos envoyées par un visiteur", corps: `${nom} : ${recus.length} photo${recus.length > 1 ? "s" : ""} à trier`, url: "/admin/medias" }),
       envoyerCourriel({ a: c, ...accuseMessage(nom) }),
     ]);
     revalidatePath("/admin/medias");

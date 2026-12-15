@@ -10,6 +10,7 @@ import { argent, dateLongue, plage } from "@/lib/format";
 import { signerJeton } from "@/lib/jeton";
 import { rembourser } from "@/lib/stripe-admin";
 import { ErreurSaisie } from "@/lib/validation";
+import { aviser } from "@/lib/avis";
 
 export type TypeObjet = "salle" | "kiosque" | "remisage" | "danse";
 export type ParQui = "client" | "expo";
@@ -66,10 +67,11 @@ export async function annuler(sb: SupabaseClient, o: { type: TypeObjet; objetId:
 
   if (o.aviser) await envoyerCourriel({ a: objet.courriel, ...G.annulation({ nom: objet.nom, quoi, paye, frais: retenu, rembourse, parQui: o.parQui }) });
   if (o.aviserAdmin) {
-    await envoyerCourriel({ a: env.courrielAdmin, ...G.annulationAdmin([
+    const section = ({ salle: "location", kiosque: "kiosques", remisage: "remisage", danse: "danse" } as const)[o.type];
+    await aviser(section, G.annulationAdmin([
       ["Annulé par", o.parQui === "client" ? "Le client, en ligne" : "L'Expo"], ["Réservation", quoi], ["Client", objet.nom],
       ["Courriel", objet.courriel], ["Téléphone", objet.telephone], ["Payé", argent(paye)], ["Frais retenus", argent(retenu)], ["Remboursé", argent(rembourse)],
-    ]) });
+    ]), { titre: "Réservation annulée", corps: `${objet.nom} : ${quoi}` });
   }
   return { paye, retenu, rembourse, quoi };
 }

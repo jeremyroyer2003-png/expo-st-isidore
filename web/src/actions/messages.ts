@@ -5,6 +5,7 @@ import { accuseMessage, messageRecu } from "@/lib/courriel/gabarits";
 import { env, supabaseConfigure } from "@/lib/env";
 import { supabaseService } from "@/lib/supabase/serveur";
 import { consentement, courriel, estRobot, telephone, texte, traiter, type Resultat, ErreurSaisie } from "@/lib/validation";
+import { aviser } from "@/lib/avis";
 
 const LIBELLES: Record<string, string> = { contact: "Contact", exposants: "Exposants" };
 
@@ -29,13 +30,10 @@ export async function envoyerMessage(fd: FormData): Promise<Resultat> {
     if (error) throw error;
 
     await Promise.all([
-      envoyerCourriel({
-        a: env.courrielAdmin,
-        ...messageRecu(LIBELLES[formulaire], [
-          ["Nom", nom], ["Courriel", c], ["Téléphone", tel || "—"], ...(entreprise ? [["Entreprise", entreprise] as [string, string]] : []),
-          [formulaire === "contact" ? "Sujet" : "Emplacement", sujet], ["Message", message || "—"],
-        ]),
-      }),
+      aviser(formulaire === "exposants" ? "kiosques" : "messages", messageRecu(LIBELLES[formulaire], [
+        ["Nom", nom], ["Courriel", c], ["Téléphone", tel || "—"], ...(entreprise ? [["Entreprise", entreprise] as [string, string]] : []),
+        [formulaire === "contact" ? "Sujet" : "Emplacement", sujet], ["Message", message || "—"],
+      ]), { titre: `Nouveau message (${LIBELLES[formulaire]})`, corps: `${nom} : ${sujet}`, url: "/admin/messages" }),
       envoyerCourriel({ a: c, ...accuseMessage(nom) }),
     ]);
     return { ok: true };
