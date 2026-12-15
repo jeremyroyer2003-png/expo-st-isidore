@@ -1,3 +1,4 @@
+import ChoixDates from "@/components/admin/ChoixDates";
 import FormAction from "@/components/admin/FormAction";
 import { ajouterCreneaux, basculerCreneau, deverrouillerDate, verrouillerDate } from "@/actions/admin/gestion";
 import { Carte, champCls, etiquetteCls, LectureSeule, Statut, Titre } from "@/components/admin/ui";
@@ -157,9 +158,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
                     {(salles ?? []).map((s) => <label key={s.id} className="flex items-center gap-2 min-h-[40px]"><input type="checkbox" name="salle" value={s.id} defaultChecked={!filtre || filtre === s.id} /> {s.nom}</label>)}
                   </div>
                 </fieldset>
+                <ChoixDates key={jourChoisi ?? "mois"} min={auj} initial={jourChoisi && jourChoisi >= auj ? jourChoisi : undefined} />
                 <div className="grid grid-cols-2 gap-3">
-                  <label><span className={etiquetteCls}>Du</span><input key={jourChoisi} type="date" name="du" required min={auj} defaultValue={jourChoisi && jourChoisi >= auj ? jourChoisi : undefined} className={champCls} /></label>
-                  <label><span className={etiquetteCls}>Au (vide = une seule journée)</span><input type="date" name="au" min={auj} className={champCls} /></label>
                   <label><span className={etiquetteCls}>De</span><input type="time" name="debut" required defaultValue="17:00" className={champCls} /></label>
                   <label><span className={etiquetteCls}>À</span><input type="time" name="fin" required defaultValue="01:00" className={champCls} /></label>
                 </div>

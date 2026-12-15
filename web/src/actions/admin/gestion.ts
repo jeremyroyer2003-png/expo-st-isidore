@@ -218,18 +218,17 @@ export async function approuverRemisage(fd: FormData): Promise<Resultat> {
 // =====================================================================
 // Calendrier des salles
 // =====================================================================
-/** Ajoute des créneaux : une date, ou chaque journée entre deux dates. Remplace les créneaux libres qui chevauchent. */
+/** Ajoute des créneaux : les journées choisies dans le calendrier (période, au besoin répétée chaque semaine). Remplace les créneaux libres qui chevauchent. */
 export async function ajouterCreneaux(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
     const { sb } = await exigerRole("editeur");
     const salles = fd.getAll("salle").map(String).filter((s) => UUID.test(s));
     if (!salles.length) throw new ErreurSaisie("Choisissez au moins une salle.");
-    const du = texte(fd, "du", { requis: true, max: 10 });
-    const au = texte(fd, "au", { max: 10 }) || du;
+    const dates = [...new Set(fd.getAll("date").map(String).filter((j) => /^\d{4}-\d{2}-\d{2}$/.test(j)))].sort();
+    if (!dates.length) throw new ErreurSaisie("Choisissez au moins une date dans le calendrier.");
     const debut = texte(fd, "debut", { requis: true, max: 5 });
     const fin = texte(fd, "fin", { requis: true, max: 5 });
     const prix = dollars(fd, "prix", false);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(du) || !/^\d{4}-\d{2}-\d{2}$/.test(au) || au < du) throw new ErreurSaisie("Vérifiez les dates.");
     if (!/^\d{2}:\d{2}$/.test(debut) || !/^\d{2}:\d{2}$/.test(fin)) throw new ErreurSaisie("Vérifiez les heures.");
 
     // Heure locale du Québec -> instant UTC (gère l'heure d'été)
@@ -239,9 +238,8 @@ export async function ajouterCreneaux(fd: FormData): Promise<Resultat> {
       return new Date(naif.getTime() - decalage).toISOString();
     };
     const lignes: { salle_id: string; debut: string; fin: string; prix_cents: number | null }[] = [];
-    for (let d = new Date(du + "T12:00:00Z"); d <= new Date(au + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + 1)) {
-      const jour = d.toISOString().slice(0, 10);
-      const lendemain = new Date(d.getTime() + 864e5).toISOString().slice(0, 10);
+    for (const jour of dates) {
+      const lendemain = new Date(new Date(jour + "T12:00:00Z").getTime() + 864e5).toISOString().slice(0, 10);
       for (const s of salles) lignes.push({ salle_id: s, debut: instant(jour, debut), fin: instant(fin <= debut ? lendemain : jour, fin), prix_cents: prix });
     }
     if (!lignes.length) throw new ErreurSaisie("Aucune date ne correspond.");
