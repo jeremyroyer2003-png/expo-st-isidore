@@ -155,12 +155,18 @@ export default async function Page() {
         <p className="mt-2 text-[13px] text-gris-brun">Cochez une case pour rendre la personne responsable de la section : c&apos;est enregistré tout de suite. Rôles : Admin = super-admin, Gest. = gestionnaire, Édit. = éditeur, Lect. = lecteur (–, ne traite rien). Avis : Cell. = sur son cellulaire, Courr. = par courriel.</p>
       </section>
 
-      <details className="mt-4 text-[14px] text-gris-brun">
-        <summary className="cursor-pointer font-semibold text-encre min-h-[40px] inline-flex items-center">Ce que chaque rôle peut faire</summary>
-        <ul className="mt-1 grid gap-1">
-          {(Object.keys(DESCRIPTIONS) as Role[]).map((r) => <li key={r}><strong className="text-encre">{NOMS_ROLES[r]}</strong> : {DESCRIPTIONS[r]}</li>)}
+      {/* Tâches attitrées : toujours visibles, une tuile par rôle */}
+      <section aria-labelledby="titre-taches" className="mt-5">
+        <h2 id="titre-taches" className="mb-2 font-etiquette font-extrabold uppercase tracking-wide text-[15px]">Tâches attitrées</h2>
+        <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+          {(Object.keys(DESCRIPTIONS) as Role[]).map((r) => (
+            <li key={r} className="border border-encre/40 bg-[#FBF6EC] px-3 py-2">
+              <p className="font-etiquette font-extrabold uppercase tracking-wide text-[13px]">{NOMS_ROLES[r]} <span className="font-bold text-gris-brun">· {ROLES_COURTS[r]}</span></p>
+              <p className="mt-0.5 text-[14px] leading-snug">{DESCRIPTIONS[r]}</p>
+            </li>
+          ))}
         </ul>
-      </details>
+      </section>
     </>
   );
 }
