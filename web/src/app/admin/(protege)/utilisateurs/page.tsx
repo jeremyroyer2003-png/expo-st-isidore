@@ -91,16 +91,24 @@ export default async function Page() {
         </div>
 
         <div className="overflow-x-auto border-2 border-encre bg-[#FBF6EC]">
-          <table className="w-full min-w-[600px] border-collapse text-[14px]">
+          <table className="w-full min-w-[600px] table-fixed border-collapse text-[14px]">
+            {/* Largeurs fixes pour le membre, le rôle, les avis et le bouton; l'espace qui reste va aux sections, à parts égales */}
+            <colgroup>
+              <col className="w-[210px]" />
+              <col className="w-[84px]" />
+              {sections.map((s) => <col key={s.cle} />)}
+              <col className="w-[72px]" />
+              <col className="w-[84px]" />
+            </colgroup>
             <thead className="sticky top-0 z-10">
               <tr>
-                <th scope="col" className={`${th} sticky left-0 z-20 min-w-[150px] pl-2`}>Membre</th>
-                <th scope="col" className={`${th} w-[72px]`}>Rôle</th>
+                <th scope="col" className={`${th} sticky left-0 z-20 pl-2`}>Membre</th>
+                <th scope="col" className={th}>Rôle</th>
                 {sections.map((s) => (
-                  <th key={s.cle} scope="col" className={`${th} w-[46px] text-center ${manquantes.some((m) => m.cle === s.cle) ? "text-rouge" : ""}`} title={s.nom}><abbr title={s.nom} className="no-underline">{ABREGES[s.cle]}</abbr></th>
+                  <th key={s.cle} scope="col" className={`${th} text-center ${manquantes.some((m) => m.cle === s.cle) ? "text-rouge" : ""}`} title={s.nom}><abbr title={s.nom} className="no-underline">{ABREGES[s.cle]}</abbr></th>
                 ))}
-                <th scope="col" className={`${th} w-[52px] text-center`}>Avis</th>
-                <th scope="col" className={`${th} w-[64px]`}><span className="sr-only">Actions</span></th>
+                <th scope="col" className={`${th} text-center`}>Avis</th>
+                <th scope="col" className={th}><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -111,8 +119,8 @@ export default async function Page() {
                 return (
                   <tr key={m.id} className={`${fond} hover:bg-[#F1E3C4]`}>
                     <th scope="row" className={`${td} ${fond} sticky left-0 text-left font-normal pl-2`}>
-                      <span className="block font-semibold truncate max-w-[180px]">{nomDe(m)}{moi && <span className="font-normal text-gris-brun"> (vous)</span>}</span>
-                      <span className="block text-[12px] text-gris-brun truncate max-w-[180px]">{m.courriel}</span>
+                      <span className="block font-semibold truncate">{nomDe(m)}{moi && <span className="font-normal text-gris-brun"> (vous)</span>}</span>
+                      <span className="block text-[12px] text-gris-brun truncate">{m.courriel}</span>
                     </th>
                     <td className={td}>
                       {intouchable
