@@ -8,7 +8,7 @@ export const metadata = { title: "Utilisateurs" };
 
 const DESCRIPTIONS: Record<Role, string> = {
   super_admin: "Tout, y compris les comptes des super-admins.",
-  gestionnaire: "Tout ce que fait l'éditeur, plus les comptes (créer, supprimer, changer les rôles), sauf ceux des super-admins.",
+  gestionnaire: "Éditeur et gestionnaire des rôles (sauf les super-admins).",
   editeur: "Calendrier, prix, contenu, photos, approbations et remboursements.",
   lecteur: "Tableaux de bord en lecture seule.",
 };
