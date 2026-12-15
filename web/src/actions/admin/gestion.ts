@@ -304,9 +304,11 @@ export async function basculerCreneau(fd: FormData): Promise<Resultat> {
 /** Verrouille une ou plusieurs dates (ex. tout l'hiver pendant le remisage), pour une salle ou toutes. */
 export async function verrouillerDate(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { sb } = await exigerRole("editeur");
+    const { sb, userId } = await exigerRole("editeur");
     const dates = [...new Set(fd.getAll("date").map(String).filter((j) => /^\d{4}-\d{2}-\d{2}$/.test(j)))].sort();
     if (!dates.length) throw new ErreurSaisie("Choisissez au moins une date dans le calendrier.");
+    const resp = String(fd.get("responsable") || "");
+    const responsableId = UUID.test(resp) ? resp : userId;
     if (dates.length > 400) throw new ErreurSaisie("Trop de dates d'un coup (400 au plus).");
     const salle = String(fd.get("salle") || "");
     const salleId = UUID.test(salle) ? salle : null;
@@ -317,9 +319,11 @@ export async function verrouillerDate(fd: FormData): Promise<Resultat> {
     if (error) throw error;
     const prises = new Set((existantes ?? []).map((e) => e.jour));
     const raison = texte(fd, "raison", { max: 200 });
-    const lignes = dates.filter((j) => !prises.has(j)).map((jour) => ({ jour, salle_id: salleId, raison }));
+    const lignes = dates.filter((j) => !prises.has(j)).map((jour) => ({ jour, salle_id: salleId, raison, responsable_id: responsableId, cree_par: userId }));
     if (!lignes.length) throw new ErreurSaisie(dates.length > 1 ? "Ces dates sont déjà verrouillées." : "Cette date est déjà verrouillée.");
-    verifierEcriture(await sb.from("dates_verrouillees").insert(lignes).select("id"));
+    const ins = await sb.from("dates_verrouillees").insert(lignes).select("id");
+    if (ins.error?.code === "PGRST204" || ins.error?.code === "42703") throw new ErreurSaisie("Il manque la migration 0009 (responsable des verrouillages) dans Supabase.");
+    verifierEcriture(ins);
     revalidatePath("/admin/calendrier");
     revalidateTag("location", { expire: 0 });
     const n = lignes.length;

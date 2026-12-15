@@ -30,11 +30,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   const precedent = new Date(Date.UTC(a, m - 2, 1)).toISOString().slice(0, 7);
   const suivant = new Date(Date.UTC(a, m, 1)).toISOString().slice(0, 7);
 
-  const [{ data: salles }, { data: creneaux }, { data: verrous }] = await Promise.all([
+  const [{ data: salles }, { data: creneaux }, { data: verrous }, { data: equipe }] = await Promise.all([
     sb.from("salles").select("id, nom").order("ordre"),
     sb.from("creneaux_salle").select("*, salles(nom), reservations_salle(nom, statut)").gte("debut", debut).lt("debut", fin).order("debut"),
     sb.from("dates_verrouillees").select("*, salles(nom)").gte("jour", auj).order("salle_id", { nullsFirst: true }).order("raison").order("jour"),
+    sb.from("profils").select("id, nom, courriel").order("nom"),
   ]);
+  const nomMembre = (id: string | null | undefined) => { const p = (equipe ?? []).find((e) => e.id === id); return p ? p.nom || p.courriel : null; };
   const filtre = params.salle;
   const jourChoisi = /^\d{4}-\d{2}-\d{2}$/.test(params.jour ?? "") && params.jour!.startsWith(mois) ? params.jour! : undefined;
   const liste = (creneaux ?? []).filter((c) => !filtre || c.salle_id === filtre);
@@ -53,13 +55,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   while (cases.length % 7) cases.push(null);
   const verrouille = (j: string) => (verrous ?? []).some((v) => v.jour === j && (!filtre || !v.salle_id || v.salle_id === filtre));
   // Dates verrouillées regroupées en périodes (jours qui se suivent, même salle, même raison)
-  type Periode = { debut: string; fin: string; salle: string | null; salleId: string | null; raison: string; ids: string[] };
+  type Periode = { debut: string; fin: string; salle: string | null; salleId: string | null; raison: string; resp: string | null; par: string | null; ids: string[] };
   const periodes: Periode[] = [];
   for (const v of verrous ?? []) {
     const der = periodes[periodes.length - 1];
     const veille = new Date(new Date(v.jour + "T12:00:00Z").getTime() - 864e5).toISOString().slice(0, 10);
-    if (der && der.fin === veille && der.salleId === v.salle_id && der.raison === v.raison) { der.fin = v.jour; der.ids.push(v.id); }
-    else periodes.push({ debut: v.jour, fin: v.jour, salle: (v.salles as { nom: string } | null)?.nom ?? null, salleId: v.salle_id, raison: v.raison, ids: [v.id] });
+    if (der && der.fin === veille && der.salleId === v.salle_id && der.raison === v.raison && der.resp === (v.responsable_id ?? null)) { der.fin = v.jour; der.ids.push(v.id); }
+    else periodes.push({ debut: v.jour, fin: v.jour, salle: (v.salles as { nom: string } | null)?.nom ?? null, salleId: v.salle_id, raison: v.raison, resp: v.responsable_id ?? null, par: v.cree_par ?? null, ids: [v.id] });
   }
   periodes.sort((x, y) => x.debut.localeCompare(y.debut));
   // Sous la grille : seulement la journée active (celle cliquée, sinon aujourd'hui si on est dans le mois courant)
@@ -185,7 +187,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
                   </strong>
                   {p.ids.length > 1 && <span className="text-gris-brun">({p.ids.length} jours)</span>}
                   <span>{p.salle ?? "Toutes les salles"}</span>
-                  {p.raison && <span className="text-gris-brun">{p.raison}</span>}
+                  {nomMembre(p.resp) && <span className="border-2 border-encre bg-kraft px-1.5 text-[13px] font-semibold" title={p.par && p.par !== p.resp ? `Verrouillé par ${nomMembre(p.par)}` : undefined}>Resp. : {nomMembre(p.resp)}</span>}
+                  {p.raison && <span className="basis-full text-gris-brun">{p.raison}</span>}
                   {edition && (
                     <FormAction action={deverrouillerDate} bouton="Déverrouiller" style="secondaire" enLigne
                       confirmer={p.ids.length > 1 ? `Déverrouiller les ${p.ids.length} jours de cette période?` : undefined}>
@@ -203,8 +206,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
                   <label><span className={etiquetteCls}>Salle</span>
                     <select name="salle" className={champCls} defaultValue=""><option value="">Toutes</option>{(salles ?? []).map((s) => <option key={s.id} value={s.id}>{s.nom}</option>)}</select>
                   </label>
-                  <label><span className={etiquetteCls}>Raison (interne)</span><input name="raison" className={champCls} placeholder="Remisage, entretien, Expo…" /></label>
+                  <label><span className={etiquetteCls}>Responsable</span>
+                    <select name="responsable" className={champCls} defaultValue={profil.id}>{(equipe ?? []).map((e) => <option key={e.id} value={e.id}>{e.nom || e.courriel}{e.id === profil.id ? " (moi)" : ""}</option>)}</select>
+                  </label>
                 </div>
+                <label><span className={etiquetteCls}>Description (facultative)</span><textarea name="raison" rows={2} maxLength={200} className={champCls} placeholder="Ex. : remisage d'hiver, entretien du plancher, événement du comité…" /></label>
               </FormAction>
             )}
           </Carte>
