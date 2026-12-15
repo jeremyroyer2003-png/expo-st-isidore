@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { exigerRole, verifierEcriture, type Role } from "@/lib/admin";
+import { exigerRole, MAX_GESTIONNAIRES, verifierEcriture, type Role } from "@/lib/admin";
 import { supabaseService, supabaseSession } from "@/lib/supabase/serveur";
 import { courriel, ErreurSaisie, texte, traiter, type Resultat } from "@/lib/validation";
 
@@ -13,6 +13,17 @@ export async function deconnexion() {
 }
 
 const ROLES = ["super_admin", "gestionnaire", "editeur", "lecteur"];
+
+/** Au plus 3 gestionnaires : on ne peut pas tous se retirer les accès les uns aux autres. */
+async function verifierPlaceGestionnaire(nouveauRole: string, saufId?: string) {
+  if (nouveauRole !== "gestionnaire") return;
+  let q = supabaseService().from("profils").select("id", { count: "exact", head: true }).eq("role", "gestionnaire");
+  if (saufId) q = q.neq("id", saufId);
+  const { count } = await q;
+  if ((count ?? 0) >= MAX_GESTIONNAIRES) {
+    throw new ErreurSaisie(`Il y a déjà ${MAX_GESTIONNAIRES} gestionnaires. Retirez ce rôle à quelqu'un avant d'en nommer un autre.`);
+  }
+}
 
 /** Le gestionnaire gère les comptes, mais ne touche jamais à un super-admin et n'en nomme pas. */
 function verifierPermis(qui: Role, cibleRole: string | null, nouveauRole?: string) {
@@ -34,6 +45,7 @@ export async function creerCompte(fd: FormData): Promise<Resultat> {
     const mdp = texte(fd, "motdepasse", { requis: true, max: 200 });
     if (!ROLES.includes(role)) throw new ErreurSaisie("Rôle inconnu.");
     verifierPermis(qui, null, role);
+    await verifierPlaceGestionnaire(role);
     if (mdp.length < 10) throw new ErreurSaisie("Le mot de passe temporaire doit avoir au moins 10 caractères.");
 
     const service = supabaseService();
@@ -59,6 +71,7 @@ export async function changerRole(fd: FormData): Promise<Resultat> {
     const { data: cible } = await supabaseService().from("profils").select("role").eq("id", id).maybeSingle();
     if (!cible) throw new ErreurSaisie("Compte introuvable.");
     verifierPermis(qui, cible.role, role);
+    await verifierPlaceGestionnaire(role, id);
     // Passe par la session : la RLS (profils_super, profils_gestionnaire) refuse aussi ce qui n'est pas permis
     verifierEcriture(await sb.from("profils").update({ role }).eq("id", id).select("id"));
     revalidatePath("/admin/utilisateurs");

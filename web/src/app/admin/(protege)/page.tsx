@@ -1,4 +1,5 @@
 import Link from "next/link";
+import AvisAppareil from "@/components/admin/AvisAppareil";
 import Exporter from "@/components/admin/Exporter";
 import FormAction from "@/components/admin/FormAction";
 import { renvoyerLien } from "@/actions/admin/gestion";
@@ -7,6 +8,7 @@ import { Carte, Chiffre, Statut, Tableau, Titre } from "@/components/admin/ui";
 import { exigerAdmin, peutEditer } from "@/lib/admin";
 import { argent, dateHeure, dateLongue } from "@/lib/format";
 import { completerEmplacement, completerEmplacements } from "@/lib/kiosques";
+import { SECTIONS, type Section } from "@/lib/avis";
 
 export const metadata = { title: "Tableau de bord" };
 
@@ -24,6 +26,8 @@ function age(iso: string): { texte: string; jours: number } {
 
 export default async function Page() {
   const { sb, profil } = await exigerAdmin();
+  const { data: mesResp } = await sb.from("responsables_sections").select("section").eq("profil_id", profil.id);
+  const mesSections = (mesResp ?? []).map((r) => r.section as Section).filter((x) => x in SECTIONS);
   const debutMois = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString();
   const maintenant = new Date().toISOString();
   const nb = { count: "exact", head: true } as const;
@@ -124,6 +128,15 @@ export default async function Page() {
   return (
     <>
       <Titre sous={`Bonjour ${profil.nom || profil.courriel}. ${taches.length ? "Voici ce qui demande votre attention." : "Rien n'attend votre attention pour l'instant."}`}>Tableau de bord</Titre>
+      {/* Avis sur le cellulaire : chaque membre les active sur ses appareils et voit ses sections */}
+      <Carte titre="Avis sur votre cellulaire" className="mb-6">
+        <p className="text-[15px] mb-3">
+          {mesSections.length
+            ? <>Vous êtes responsable de : <strong>{mesSections.map((s) => SECTIONS[s].nom).join(", ")}</strong>. Activez les avis pour être averti dès qu&apos;une demande arrive. Sur un cellulaire, ajoutez d&apos;abord l&apos;admin à l&apos;écran d&apos;accueil.</>
+            : <>Aucune section ne vous est confiée pour l&apos;instant (page Équipe). Vous pouvez quand même activer les avis sur cet appareil.</>}
+        </p>
+        <AvisAppareil compact />
+      </Carte>
       <div className="grid gap-4 grid-cols-2 xl:grid-cols-5 mb-8">
         <Chiffre valeur={nbKiosques} libelle="Kiosques à traiter" href="/admin/kiosques" ton={nbKiosques ? "moutarde" : "creme"} />
         <Chiffre valeur={nbRemisages} libelle="Remisages à approuver" href="/admin/remisage" ton={nbRemisages ? "moutarde" : "creme"} />

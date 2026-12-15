@@ -26,7 +26,7 @@ const GROUPES: { titre: string; liens: { href: string; texte: string; superAdmin
       { href: "/admin/contenu", texte: "Textes du site" },
     ],
   },
-  { titre: "Comptes", liens: [{ href: "/admin/responsables", texte: "Avis et responsables" }, { href: "/admin/utilisateurs", texte: "Utilisateurs", superAdmin: true }] },
+  { titre: "Comptes", liens: [{ href: "/admin/utilisateurs", texte: "Équipe et responsables", superAdmin: true }] },
 ];
 
 /**

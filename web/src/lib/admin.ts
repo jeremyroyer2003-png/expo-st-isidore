@@ -9,6 +9,8 @@ import { ErreurSaisie } from "@/lib/validation";
 export type Role = "super_admin" | "gestionnaire" | "editeur" | "lecteur";
 export type Profil = { id: string; courriel: string; nom: string; role: Role };
 
+/** Au plus 3 gestionnaires (la base le vérifie aussi, migration 0008). */
+export const MAX_GESTIONNAIRES = 3;
 export const NOMS_ROLES: Record<Role, string> = { super_admin: "Super-admin", gestionnaire: "Gestionnaire", editeur: "Éditeur", lecteur: "Lecteur" };
 
 /** Pour les pages : renvoie le profil ou redirige vers la connexion. */
