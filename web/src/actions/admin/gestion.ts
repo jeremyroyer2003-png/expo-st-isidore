@@ -286,16 +286,23 @@ export async function ajouterCreneaux(fd: FormData): Promise<Resultat> {
 
 export async function basculerCreneau(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { sb } = await exigerRole("editeur");
+    const { sb, userId } = await exigerRole("editeur");
     const action = texte(fd, "action", { requis: true });
     const creneau = id(fd);
     if (action === "supprimer") {
       verifierEcriture(await sb.from("creneaux_salle").delete().eq("id", creneau).in("statut", ["ouvert", "verrouille"]).select("id"));
+    } else if (action === "verrouiller") {
+      // Garde qui a verrouillé, le responsable choisi et la description
+      const resp = String(fd.get("responsable") || "");
+      const r = await sb.from("creneaux_salle")
+        .update({ statut: "verrouille", responsable_id: UUID.test(resp) ? resp : userId, verrouille_par: userId, note: texte(fd, "note", { max: 200 }) })
+        .eq("id", creneau).eq("statut", "ouvert").select("id");
+      if (r.error?.code === "PGRST204" || r.error?.code === "42703") throw new ErreurSaisie("Il manque la migration 0010 (responsable des créneaux verrouillés) dans Supabase.");
+      verifierEcriture(r);
     } else {
-      const vers = action === "verrouiller" ? "verrouille" : "ouvert";
-      const de = action === "verrouiller" ? "ouvert" : "verrouille";
-      verifierEcriture(await sb.from("creneaux_salle").update({ statut: vers }).eq("id", creneau).eq("statut", de).select("id"));
+      verifierEcriture(await sb.from("creneaux_salle").update({ statut: "ouvert", responsable_id: null, verrouille_par: null, note: "" }).eq("id", creneau).eq("statut", "verrouille").select("id"));
     }
+    revalidateTag("location", { expire: 0 });
     revalidatePath("/admin/calendrier");
     return { ok: true, message: action === "supprimer" ? "Créneau supprimé." : action === "verrouiller" ? "Créneau verrouillé." : "Créneau rouvert." };
   });

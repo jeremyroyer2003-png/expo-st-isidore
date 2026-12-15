@@ -124,6 +124,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
           <h3 className="font-etiquette font-extrabold text-[19px] mb-2 first-letter:uppercase">
             {jourActif ? <>{dateLongue(jourActif + "T12:00:00")} {verrouille(jourActif) && <Statut s="verrouille" />}</> : "Cliquez un jour pour voir ses créneaux"}
           </h3>
+          {jourActif && periodes.filter((p) => p.debut <= jourActif && p.fin >= jourActif && (!filtre || !p.salleId || p.salleId === filtre)).map((p) => (
+            <p key={p.ids[0]} className="mb-2 border-l-4 border-encre bg-[#FBF6EC] px-3 py-1.5 text-[14px]">
+              <strong>Date verrouillée</strong> · {p.salle ?? "toutes les salles"}
+              {nomMembre(p.resp) && <> · Resp. : <strong>{nomMembre(p.resp)}</strong></>}
+              {p.raison && <> · {p.raison}</>}
+            </p>
+          ))}
           {jourActif && !creneauxJour.length && <p className="text-gris-brun">Aucun créneau ce jour-là.</p>}
           <ul className="grid gap-3">
             {(creneauxJour.length ? [[jourActif!, creneauxJour] as const] : []).map(([j, cs]) => {
@@ -142,9 +149,29 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
                           {resa && <span className="text-gris-brun">{resa.nom}</span>}
                           {edition && c.statut === "ouvert" && (
                             <>
-                              <FormAction action={basculerCreneau} bouton="Verrouiller" style="secondaire" enLigne><input type="hidden" name="id" value={c.id} /><input type="hidden" name="action" value="verrouiller" /></FormAction>
                               <FormAction action={basculerCreneau} bouton="Supprimer" style="danger" enLigne confirmer="Supprimer ce créneau?"><input type="hidden" name="id" value={c.id} /><input type="hidden" name="action" value="supprimer" /></FormAction>
+                              <details className="basis-full">
+                                <summary className="cursor-pointer w-fit px-3 min-h-[40px] inline-flex items-center border-2 border-encre bg-[#FBF6EC] font-etiquette font-bold uppercase text-[14px]">Verrouiller ce créneau…</summary>
+                                <div className="mt-2 border-2 border-encre bg-[#FBF6EC] p-3">
+                                  <FormAction action={basculerCreneau} bouton="Verrouiller" style="danger">
+                                    <input type="hidden" name="id" value={c.id} /><input type="hidden" name="action" value="verrouiller" />
+                                    <div className="grid sm:grid-cols-2 gap-3">
+                                      <label><span className={etiquetteCls}>Responsable</span>
+                                        <select name="responsable" className={champCls} defaultValue={profil.id}>{(equipe ?? []).map((e) => <option key={e.id} value={e.id}>{e.nom || e.courriel}{e.id === profil.id ? " (moi)" : ""}</option>)}</select>
+                                      </label>
+                                      <label><span className={etiquetteCls}>Description (facultative)</span><input name="note" maxLength={200} className={champCls} placeholder="Ex. : réservé par téléphone, entretien…" /></label>
+                                    </div>
+                                  </FormAction>
+                                </div>
+                              </details>
                             </>
+                          )}
+                          {c.statut === "verrouille" && (nomMembre(c.responsable_id) || c.note) && (
+                            <span className="basis-full text-[14px] text-gris-brun">
+                              {nomMembre(c.responsable_id) && <span className="mr-2 border-2 border-encre bg-kraft px-1.5 text-[13px] font-semibold text-encre">Resp. : {nomMembre(c.responsable_id)}</span>}
+                              {c.note}
+                              {c.verrouille_par && c.verrouille_par !== c.responsable_id && <> · verrouillé par {nomMembre(c.verrouille_par)}</>}
+                            </span>
                           )}
                           {edition && c.statut === "verrouille" && (
                             <FormAction action={basculerCreneau} bouton="Rouvrir" style="succes" enLigne><input type="hidden" name="id" value={c.id} /><input type="hidden" name="action" value="ouvrir" /></FormAction>
@@ -187,8 +214,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
                   </strong>
                   {p.ids.length > 1 && <span className="text-gris-brun">({p.ids.length} jours)</span>}
                   <span>{p.salle ?? "Toutes les salles"}</span>
-                  {nomMembre(p.resp) && <span className="border-2 border-encre bg-kraft px-1.5 text-[13px] font-semibold" title={p.par && p.par !== p.resp ? `Verrouillé par ${nomMembre(p.par)}` : undefined}>Resp. : {nomMembre(p.resp)}</span>}
-                  {p.raison && <span className="basis-full text-gris-brun">{p.raison}</span>}
+                  {nomMembre(p.resp) && <span className="border-2 border-encre bg-kraft px-1.5 text-[13px] font-semibold">Resp. : {nomMembre(p.resp)}</span>}
+                  {(p.raison || (p.par && p.par !== p.resp)) && (
+                    <span className="basis-full text-gris-brun">{p.raison}{p.par && p.par !== p.resp && <>{p.raison ? " · " : ""}verrouillé par {nomMembre(p.par)}</>}</span>
+                  )}
                   {edition && (
                     <FormAction action={deverrouillerDate} bouton="Déverrouiller" style="secondaire" enLigne
                       confirmer={p.ids.length > 1 ? `Déverrouiller les ${p.ids.length} jours de cette période?` : undefined}>
