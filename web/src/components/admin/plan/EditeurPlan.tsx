@@ -891,7 +891,8 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
             </div>
           )}
           <ul className="grid gap-1 text-[14px]">
-            {batiments.map((b) => {
+            {/* Aréna et palais d'abord, puis les granges dans l'ordre des numéros (G8 avant G9, G10 après G9) */}
+            {[...batiments].sort((a, c) => Number(/^G\d+$/.test(a.nom)) - Number(/^G\d+$/.test(c.nom)) || a.nom.localeCompare(c.nom, "fr", { numeric: true })).map((b) => {
               const dedans = vehicules.filter((v) => batimentDe(v, objets)?.id === b.id);
               const utile = surfaceUtile(b, objets);
               const occ = utile > 0 ? dedans.reduce((s, v) => s + v.l * v.w, 0) / utile : 0;
