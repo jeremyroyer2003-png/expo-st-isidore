@@ -109,6 +109,19 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   }, [vue]);
   const caler = useCallback((v: number) => (aimant ? Math.round(v / aimant) * aimant : v), [aimant]);
 
+  // Point de dessin : grille, puis coins et murs des objets proches (zones collées au mur sans viser au pouce près)
+  const caserPoint = useCallback((p: Pt, sauf?: string): Pt => {
+    let x = caler(p.x), y = caler(p.y);
+    if (!aimantObjets) return { x, y };
+    let bx = 8 / vue.z, by = 8 / vue.z;
+    for (const o of objets) {
+      if (o.id === sauf) continue;
+      for (const c of [o.x, o.x + o.l]) if (Math.abs(c - p.x) < bx) { bx = Math.abs(c - p.x); x = c; }
+      for (const c of [o.y, o.y + o.w]) if (Math.abs(c - p.y) < by) { by = Math.abs(c - p.y); y = c; }
+    }
+    return { x, y };
+  }, [aimantObjets, caler, objets, vue.z]);
+
   // Aimantation aux bords des autres objets (véhicules : 3 po entre eux, 1,5 po des murs)
   const aimanter = useCallback((o: Objet, autres: Objet[]): Pt => {
     let { x, y } = o;
@@ -199,6 +212,17 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     const o: Objet = { id: uid(), type: "batiment", nom: `G${num}`, x: bas?.x ?? 0, y: bas ? arrondi(bas.y + bas.w + 6) : 0, l: 117, w: 40, h: 14, faite: 20 };
     changer((os) => [...os, o]); setSelection([o.id]); zoomerSur(o);
   };
+ // Zone collée exactement aux 4 murs d'un bâtiment
+  const couvrir = (b: Objet, type: "interdit" | "plafond") => {
+    const o: Objet = { id: uid(), type, nom: `${type === "interdit" ? "Interdit" : "Plafond bas"} · ${b.nom}`, x: b.x, y: b.y, l: b.l, w: b.w, h: type === "plafond" ? 10 : 0 };
+    changer((os) => [...os, o]); setSelection([o.id]);
+  };
+  const remplir = (z: Objet) => {
+    const aire = (b: Objet) => Math.max(0, Math.min(z.x + z.l, b.x + b.l) - Math.max(z.x, b.x)) * Math.max(0, Math.min(z.y + z.w, b.y + b.w) - Math.max(z.y, b.y));
+    const b = objets.filter((o) => o.type === "batiment").sort((a, c) => aire(c) - aire(a))[0];
+    if (!b || !aire(b)) { setMessage({ ok: false, texte: "Cette zone n'est dans aucun bâtiment." }); return; }
+    majObjet(z.id, { x: b.x, y: b.y, l: b.l, w: b.w });
+  };
   const demandesLibres = demandes.filter((d) => !objets.some((o) => o.demandeId === d.id));
 
   // ---------- Enregistrer / exporter ----------
@@ -277,7 +301,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     const el = (e.target as Element).closest("[data-id], [data-poignee]");
     if (e.button === 1 || (e.button === 0 && e.altKey)) { setGlisse({ mode: "pan", depart: { x: e.clientX, y: e.clientY }, vue }); return; }
     if (outil === "mesure") {
-      const q = { x: caler(p.x), y: caler(p.y) };
+      const q = caserPoint(p);
       setMesure((m) => (m.length >= 2 ? [q] : [...m, q])); return;
     }
     if (outil === "poteau" && peutModifier) {
@@ -286,7 +310,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       changer((os) => [...os, o]); setSelection([o.id]); return;   // l'outil reste actif pour en poser plusieurs
     }
     if ((outil === "batiment" || outil === "vehicule" || outil === "interdit" || outil === "plafond") && peutModifier) {
-      const q = { x: caler(p.x), y: caler(p.y) };
+      const q = caserPoint(p);
       setGlisse({ mode: "dessin", depart: q, fin: q }); return;
     }
     const poignee = el?.getAttribute("data-poignee");
@@ -332,7 +356,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       setObjets((os) => os.map((o) => { const or = glisse.origines.get(o.id); return or ? { ...o, x: arrondi(or.x + ddx), y: arrondi(or.y + ddy) } : o; }));
       setModifie(true);
     } else if (glisse.mode === "poignee") {
-      const o = glisse.origine; const q = { x: caler(p.x), y: caler(p.y) };
+      const o = glisse.origine; const q = caserPoint(p, o.id);
       const x0 = glisse.coin === 0 || glisse.coin === 3 ? q.x : o.x;
       const x1 = glisse.coin === 1 || glisse.coin === 2 ? q.x : o.x + o.l;
       const y0 = glisse.coin === 0 || glisse.coin === 1 ? q.y : o.y;
@@ -340,7 +364,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       setObjets((os) => os.map((x) => x.id === o.id ? { ...x, x: arrondi(Math.min(x0, x1)), y: arrondi(Math.min(y0, y1)), l: arrondi(Math.max(0.5, Math.abs(x1 - x0))), w: arrondi(Math.max(0.5, Math.abs(y1 - y0))) } : x));
       setModifie(true);
     } else if (glisse.mode === "dessin") {
-      setGlisse({ ...glisse, fin: { x: caler(p.x), y: caler(p.y) } });
+      setGlisse({ ...glisse, fin: caserPoint(p) });
     } else if (glisse.mode === "boite") {
       setGlisse({ ...glisse, fin: p });
     }
@@ -349,7 +373,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     if (glisse?.mode === "dessin") {
       // Position finale prise au relâchement (un glissé rapide peut sauter des mouvements)
       const p = versPieds(e);
-      const a = glisse.depart, b = { x: caler(p.x), y: caler(p.y) };
+      const a = glisse.depart, b = caserPoint(p);
       let l = Math.abs(b.x - a.x), w = Math.abs(b.y - a.y);
       let x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
       const type = outil as "batiment" | "vehicule" | "interdit" | "plafond";
@@ -461,6 +485,9 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
           )}
           {peutModifier && !!choisis.length && (
             <div className="mt-2 flex flex-wrap gap-1.5">
+              {seul?.type === "batiment" && <button type="button" className={bouton()} onClick={() => couvrir(seul, "interdit")} title="Crée une zone interdite exactement aux murs du bâtiment">⊘ Interdire tout le bâtiment</button>}
+              {seul?.type === "batiment" && <button type="button" className={bouton()} onClick={() => couvrir(seul, "plafond")} title="Crée un plafond bas exactement aux murs du bâtiment">⤓ Plafond bas sur tout</button>}
+              {(seul?.type === "interdit" || seul?.type === "plafond") && <button type="button" className={bouton()} onClick={() => remplir(seul)} title="Colle la zone aux 4 murs du bâtiment où elle se trouve">Remplir le bâtiment</button>}
               <button type="button" className={bouton()} onClick={pivoter}>Pivoter 90°</button>
               <button type="button" className={bouton()} onClick={dupliquer}>Dupliquer</button>
               <button type="button" className="min-h-[36px] px-2.5 border-2 border-rouge text-rouge bg-white font-etiquette font-bold text-[14px]" onClick={supprimer}>Effacer</button>
