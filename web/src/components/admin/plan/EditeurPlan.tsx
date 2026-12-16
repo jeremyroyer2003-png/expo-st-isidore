@@ -13,6 +13,8 @@ export type DemandePlan = { id: string; nom: string; type: string; modele: strin
 type Outil = "choisir" | "batiment" | "vehicule" | "interdit" | "plafond" | "poteau" | "mesure";
 type Vue = { z: number; px: number; py: number };
 type Pt = { x: number; y: number };
+type Guides = { x: number | null; y: number | null };   // lignes d'alignement affichées pendant un geste
+const SANS_GUIDE: Guides = { x: null, y: null };
 type Glisse =
   | { mode: "pan"; depart: Pt; vue: Vue }
   | { mode: "deplacer"; depart: Pt; origines: Map<string, Pt>; bouge: boolean }
@@ -54,6 +56,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   const [vue, setVue] = useState<Vue>({ z: 1.4, px: 40, py: 40 });
   const [curseur, setCurseur] = useState<Pt | null>(null);
   const [mesure, setMesure] = useState<Pt[]>([]);
+  const [guides, setGuides] = useState<Guides>(SANS_GUIDE);
   const [glisse, setGlisse] = useState<Glisse | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
   const [modifie, setModifie] = useState(false);
@@ -62,6 +65,23 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   const svgRef = useRef<SVGSVGElement>(null);
   const zone2dRef = useRef<HTMLDivElement>(null);
   const fichierRef = useRef<HTMLInputElement>(null);
+  // La barre Propriétés garde sa plus grande hauteur : sinon le dessin saute sous la souris à chaque sélection
+  const proprietesRef = useRef<HTMLDivElement>(null);
+  const [hautProps, setHautProps] = useState(0);
+  useEffect(() => {
+    const el = proprietesRef.current; if (!el) return;
+    let max = 0;
+    const obs = new ResizeObserver(() => {
+      const h = el.offsetHeight; if (h <= max) return;
+      // Première fois que la barre grandit pendant qu'on dessine : on défile d'autant, le dessin reste sous la souris
+      if (max && actifRef.current) window.scrollBy(0, h - max);
+      max = h; setHautProps(h);
+    });
+    obs.observe(el);
+    const largeur = () => { max = 0; setHautProps(0); };   // nouvelle largeur d'écran : on remesure
+    window.addEventListener("resize", largeur);
+    return () => { obs.disconnect(); window.removeEventListener("resize", largeur); };
+  }, []);
 
   // ---------- Historique ----------
   const changer = useCallback((suivant: Objet[] | ((o: Objet[]) => Objet[]), memoriser = true) => {
@@ -110,37 +130,43 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   const caler = useCallback((v: number) => (aimant ? Math.round(v / aimant) * aimant : v), [aimant]);
 
   // Point de dessin : grille, puis coins et murs des objets proches (zones collées au mur sans viser au pouce près)
-  const caserPoint = useCallback((p: Pt, sauf?: string): Pt => {
+  // Bords ET centres de tous les objets, même loin : on s'enligne sur une rangée de poteaux à l'autre bout du bâtiment
+  const caserPoint = useCallback((p: Pt, sauf?: string): Pt & { guides: Guides } => {
     let x = caler(p.x), y = caler(p.y);
-    if (!aimantObjets) return { x, y };
+    const guides: Guides = { x: null, y: null };
+    if (!aimantObjets) return { x, y, guides };
     let bx = 8 / vue.z, by = 8 / vue.z;
     for (const o of objets) {
       if (o.id === sauf) continue;
-      for (const c of [o.x, o.x + o.l]) if (Math.abs(c - p.x) < bx) { bx = Math.abs(c - p.x); x = c; }
-      for (const c of [o.y, o.y + o.w]) if (Math.abs(c - p.y) < by) { by = Math.abs(c - p.y); y = c; }
+      for (const c of [o.x, o.x + o.l / 2, o.x + o.l]) if (Math.abs(c - p.x) < bx) { bx = Math.abs(c - p.x); x = c; guides.x = c; }
+      for (const c of [o.y, o.y + o.w / 2, o.y + o.w]) if (Math.abs(c - p.y) < by) { by = Math.abs(c - p.y); y = c; guides.y = c; }
     }
-    return { x, y };
+    return { x, y, guides };
   }, [aimantObjets, caler, objets, vue.z]);
 
   // Aimantation aux bords des autres objets (véhicules : 3 po entre eux, 1,5 po des murs)
-  const aimanter = useCallback((o: Objet, autres: Objet[]): Pt => {
+  // Chaque candidat = [position de l'objet, ligne de guide]. Centres alignés sur centres, bords sur bords.
+  const aimanter = useCallback((o: Objet, autres: Objet[]): Pt & { guides: Guides } => {
     let { x, y } = o;
-    if (!aimantObjets) return { x, y };
+    const guides: Guides = { x: null, y: null };
+    if (!aimantObjets) return { x, y, guides };
     const tol = 8 / vue.z;
     let meilleurX = tol, meilleurY = tol;
+    const axe = (debut: number, long: number, aDebut: number, aLong: number, ecart: number, interieur: number | null): [number, number][] =>
+      interieur != null
+        ? [[aDebut + interieur, aDebut], [aDebut + aLong - interieur - long, aDebut + aLong]]
+        : [
+            [aDebut, aDebut], [aDebut + aLong - long, aDebut + aLong],                 // mêmes bords
+            [aDebut + aLong + ecart, aDebut + aLong], [aDebut - long - ecart, aDebut], // collés bout à bout
+            [aDebut + aLong / 2 - long / 2, aDebut + aLong / 2],                       // centres alignés
+          ];
     for (const a of autres) {
       const ecart = o.type === "vehicule" && a.type === "vehicule" ? 2 * DEGAGEMENT : 0;
       const interieur = o.type === "vehicule" && a.type === "batiment" ? DEGAGEMENT : null;
-      const candX = interieur != null
-        ? [a.x + interieur, a.x + a.l - interieur - o.l]
-        : [a.x, a.x + a.l - o.l, a.x + a.l + ecart, a.x - o.l - ecart];
-      const candY = interieur != null
-        ? [a.y + interieur, a.y + a.w - interieur - o.w]
-        : [a.y, a.y + a.w - o.w, a.y + a.w + ecart, a.y - o.w - ecart];
-      for (const c of candX) if (Math.abs(c - o.x) < meilleurX) { meilleurX = Math.abs(c - o.x); x = c; }
-      for (const c of candY) if (Math.abs(c - o.y) < meilleurY) { meilleurY = Math.abs(c - o.y); y = c; }
+      for (const [c, g] of axe(o.x, o.l, a.x, a.l, ecart, interieur)) if (Math.abs(c - o.x) < meilleurX) { meilleurX = Math.abs(c - o.x); x = c; guides.x = g; }
+      for (const [c, g] of axe(o.y, o.w, a.y, a.w, ecart, interieur)) if (Math.abs(c - o.y) < meilleurY) { meilleurY = Math.abs(c - o.y); y = c; guides.y = g; }
     }
-    return { x, y };
+    return { x, y, guides };
   }, [aimantObjets, vue.z]);
 
   // ---------- Actions ----------
@@ -165,6 +191,20 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   const aligner = (cote: "gauche" | "haut") => changer((os) => {
     const ref = cote === "gauche" ? Math.min(...choisis.map((o) => o.x)) : Math.min(...choisis.map((o) => o.y));
     return os.map((o) => selection.includes(o.id) ? (cote === "gauche" ? { ...o, x: ref } : { ...o, y: ref }) : o);
+  });
+  // Centres sur une même ligne : « colonne » = même x (rangée nord-sud), « rangée » = même y (est-ouest). Référence : le premier choisi.
+  const centrer = (sens: "colonne" | "rangee") => changer((os) => {
+    const r = choisis[0];
+    const cx = r.x + r.l / 2, cy = r.y + r.w / 2;
+    return os.map((o) => selection.includes(o.id) ? (sens === "colonne" ? { ...o, x: arrondi(cx - o.l / 2) } : { ...o, y: arrondi(cy - o.w / 2) }) : o);
+  });
+  // Même distance entre les centres, les deux bouts restent en place
+  const repartir = (sens: "x" | "y") => changer((os) => {
+    const centre = (o: Objet) => (sens === "x" ? o.x + o.l / 2 : o.y + o.w / 2);
+    const tries = [...choisis].sort((a, b) => centre(a) - centre(b));
+    const debut = centre(tries[0]), pas = (centre(tries[tries.length - 1]) - debut) / (tries.length - 1);
+    const cible = new Map(tries.map((o, i) => [o.id, debut + i * pas]));
+    return os.map((o) => { const c = cible.get(o.id); if (c == null) return o; return sens === "x" ? { ...o, x: arrondi(c - o.l / 2) } : { ...o, y: arrondi(c - o.w / 2) }; });
   });
 
   const toutVoir = useCallback(() => {
@@ -301,16 +341,17 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     const el = (e.target as Element).closest("[data-id], [data-poignee]");
     if (e.button === 1 || (e.button === 0 && e.altKey)) { setGlisse({ mode: "pan", depart: { x: e.clientX, y: e.clientY }, vue }); return; }
     if (outil === "mesure") {
-      const q = caserPoint(p);
+      const { x, y } = caserPoint(p); const q = { x, y };
       setMesure((m) => (m.length >= 2 ? [q] : [...m, q])); return;
     }
     if (outil === "poteau" && peutModifier) {
       const c = POTEAU_DEFAUT;
-      const o: Objet = { id: uid(), type: "poteau", nom: `Poteau ${objets.filter((x) => x.type === "poteau").length + 1}`, x: arrondi(caler(p.x) - c / 2), y: arrondi(caler(p.y) - c / 2), l: c, w: c, h: 0 };
+      const q = caserPoint(p);
+      const o: Objet = { id: uid(), type: "poteau", nom: `Poteau ${objets.filter((x) => x.type === "poteau").length + 1}`, x: arrondi(q.x - c / 2), y: arrondi(q.y - c / 2), l: c, w: c, h: 0 };
       changer((os) => [...os, o]); setSelection([o.id]); return;   // l'outil reste actif pour en poser plusieurs
     }
     if ((outil === "batiment" || outil === "vehicule" || outil === "interdit" || outil === "plafond") && peutModifier) {
-      const q = caserPoint(p);
+      const { x, y } = caserPoint(p); const q = { x, y };
       setGlisse({ mode: "dessin", depart: q, fin: q }); return;
     }
     const poignee = el?.getAttribute("data-poignee");
@@ -337,7 +378,11 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   const surMouvement = (e: React.PointerEvent) => {
     const p = versPieds(e);
     setCurseur(p);
-    if (!glisse) return;
+    if (!glisse) {
+      // Survol avec un outil de dessin : on montre d'avance sur quoi le point va s'enligner
+      setGuides(outil !== "choisir" && peutModifier ? caserPoint(p).guides : SANS_GUIDE);
+      return;
+    }
     if (glisse.mode === "pan") {
       setVue({ ...glisse.vue, px: glisse.vue.px + e.clientX - glisse.depart.x, py: glisse.vue.py + e.clientY - glisse.depart.y });
     } else if (glisse.mode === "deplacer") {
@@ -350,13 +395,13 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       let nx = caler(ref.x + dx), ny = caler(ref.y + dy);
       if (glisse.origines.size === 1) {
         const a = aimanter({ ...refObj, x: nx, y: ny }, objets.filter((o) => o.id !== refId));
-        nx = a.x; ny = a.y;
+        nx = a.x; ny = a.y; setGuides(a.guides);
       }
       const ddx = nx - ref.x, ddy = ny - ref.y;
       setObjets((os) => os.map((o) => { const or = glisse.origines.get(o.id); return or ? { ...o, x: arrondi(or.x + ddx), y: arrondi(or.y + ddy) } : o; }));
       setModifie(true);
     } else if (glisse.mode === "poignee") {
-      const o = glisse.origine; const q = caserPoint(p, o.id);
+      const o = glisse.origine; const q = caserPoint(p, o.id); setGuides(q.guides);
       const x0 = glisse.coin === 0 || glisse.coin === 3 ? q.x : o.x;
       const x1 = glisse.coin === 1 || glisse.coin === 2 ? q.x : o.x + o.l;
       const y0 = glisse.coin === 0 || glisse.coin === 1 ? q.y : o.y;
@@ -364,7 +409,8 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       setObjets((os) => os.map((x) => x.id === o.id ? { ...x, x: arrondi(Math.min(x0, x1)), y: arrondi(Math.min(y0, y1)), l: arrondi(Math.max(0.5, Math.abs(x1 - x0))), w: arrondi(Math.max(0.5, Math.abs(y1 - y0))) } : x));
       setModifie(true);
     } else if (glisse.mode === "dessin") {
-      setGlisse({ ...glisse, fin: caserPoint(p) });
+      const q = caserPoint(p); setGuides(q.guides);
+      setGlisse({ ...glisse, fin: { x: q.x, y: q.y } });
     } else if (glisse.mode === "boite") {
       setGlisse({ ...glisse, fin: p });
     }
@@ -373,7 +419,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     if (glisse?.mode === "dessin") {
       // Position finale prise au relâchement (un glissé rapide peut sauter des mouvements)
       const p = versPieds(e);
-      const a = glisse.depart, b = caserPoint(p);
+      const a = glisse.depart, { x: bx, y: by } = caserPoint(p), b = { x: bx, y: by };
       let l = Math.abs(b.x - a.x), w = Math.abs(b.y - a.y);
       let x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
       const type = outil as "batiment" | "vehicule" | "interdit" | "plafond";
@@ -393,7 +439,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
       setSelection(objets.filter((o) => o.x >= x0 && o.y >= y0 && o.x + o.l <= x1 && o.y + o.w <= y1).map((o) => o.id));
     }
-    setGlisse(null);
+    setGlisse(null); setGuides(SANS_GUIDE);
   };
 
   // ---------- Rendu 2D ----------
@@ -473,14 +519,23 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
           <span className="ml-auto" />
           {peutModifier && <button type="button" className="min-h-[36px] px-3 border-2 border-encre bg-rouge text-creme font-etiquette font-bold uppercase text-[14px] disabled:opacity-50" onClick={enregistrer} disabled={envoi || tableManquante}>{envoi ? "Envoi…" : modifie ? "Enregistrer ●" : "Enregistrer"}</button>}
         </div>
-        <section className="mt-2 border-[3px] border-encre bg-[#FBF6EC] px-3 py-2" aria-label="Propriétés">
-          
+        <section className="mt-2 border-[3px] border-encre bg-[#FBF6EC] px-3 py-2" aria-label="Propriétés" style={{ minHeight: hautProps ? hautProps + 22 : undefined }}>
+          <div ref={proprietesRef}>
           {!choisis.length && <p className="text-[14px] text-gris-brun"><b>Propriétés :</b> cliquez un objet dans le plan pour changer son nom, sa position, ses mesures et sa hauteur. Les mesures se tapent comme « 35 », « 35.5 » ou « 35’6 ».</p>}
           {seul && <Proprietes o={seul} modifiable={peutModifier} majObjet={majObjet} problemes={problemes.get(seul.id)} ajouter={(nv) => { changer((os) => [...os, ...nv]); setSelection([seul.id, ...nv.map((x) => x.id)]); }} />}
           {choisis.length > 1 && (
             <div className="flex flex-wrap items-center gap-2 text-[14px]">
-              <p><b>{choisis.length}</b> objets choisis.</p>
-              {peutModifier && <div className="flex flex-wrap gap-1.5"><button type="button" className={bouton()} onClick={() => aligner("gauche")}>Aligner à gauche</button><button type="button" className={bouton()} onClick={() => aligner("haut")}>Aligner en haut</button></div>}
+              <p><b>{choisis.length}</b> objets choisis <span className="text-gris-brun">(Maj + clic pour en ajouter, ou Maj + glisser une boîte)</span>.</p>
+              {peutModifier && (
+                <div className="flex flex-wrap gap-1.5">
+                  <button type="button" className={bouton()} onClick={() => centrer("rangee")} title="Met tous les centres à la même hauteur que le premier choisi">⟷ Enligner en rangée</button>
+                  <button type="button" className={bouton()} onClick={() => centrer("colonne")} title="Met tous les centres dans la même colonne que le premier choisi">↕ Enligner en colonne</button>
+                  {choisis.length > 2 && <button type="button" className={bouton()} onClick={() => repartir("x")} title="Même distance entre chaque objet, de gauche à droite">Espacer égal ⟷</button>}
+                  {choisis.length > 2 && <button type="button" className={bouton()} onClick={() => repartir("y")} title="Même distance entre chaque objet, de haut en bas">Espacer égal ↕</button>}
+                  <button type="button" className={bouton()} onClick={() => aligner("gauche")}>Bords à gauche</button>
+                  <button type="button" className={bouton()} onClick={() => aligner("haut")}>Bords en haut</button>
+                </div>
+              )}
             </div>
           )}
           {peutModifier && !!choisis.length && (
@@ -493,6 +548,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
               <button type="button" className="min-h-[36px] px-2.5 border-2 border-rouge text-rouge bg-white font-etiquette font-bold text-[14px]" onClick={supprimer}>Effacer</button>
             </div>
           )}
+          </div>
         </section>
         {message && <p role="status" className={`mt-2 border-l-4 px-3 py-1.5 text-[14px] ${message.ok ? "border-olive bg-[#EEF1DF]" : "border-rouge bg-[#F7E3DE]"}`}>{message.texte}</p>}
 
@@ -575,6 +631,16 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
                     <text x={Math.max(glisse.depart.x, glisse.fin.x) + t(6)} y={Math.max(glisse.depart.y, glisse.fin.y)} fontSize={t(13)} fill="#8E2A1E">{piedsPouces(Math.abs(glisse.fin.x - glisse.depart.x))} × {piedsPouces(Math.abs(glisse.fin.y - glisse.depart.y))}</text>
                   </g>
                 )}
+                {(guides.x != null || guides.y != null) && (
+                  <g pointerEvents="none" stroke="#C2185B" strokeWidth={t(1)} strokeDasharray={`${t(6)} ${t(4)}`}>
+                    {guides.x != null && <line x1={guides.x} y1={-1e5} x2={guides.x} y2={1e5} />}
+                    {guides.y != null && <line x1={-1e5} y1={guides.y} x2={1e5} y2={guides.y} />}
+                  </g>
+                )}
+                {outil === "poteau" && peutModifier && curseur && !glisse && (() => {
+                  const q = caserPoint(curseur), c = POTEAU_DEFAUT;
+                  return <rect x={q.x - c / 2} y={q.y - c / 2} width={c} height={c} fill="#1E140D" fillOpacity={0.35} stroke="#C2185B" strokeWidth={t(1)} pointerEvents="none" />;
+                })()}
                 {glisse?.mode === "boite" && <rect x={Math.min(glisse.depart.x, glisse.fin.x)} y={Math.min(glisse.depart.y, glisse.fin.y)} width={Math.abs(glisse.fin.x - glisse.depart.x)} height={Math.abs(glisse.fin.y - glisse.depart.y)} fill="#6A97A3" fillOpacity={0.15} stroke="#2F5C68" strokeWidth={t(1)} pointerEvents="none" />}
                 {outil === "mesure" && mesure.length > 0 && (() => {
                   const a = mesure[0], b = mesure[1] ?? (curseur ? { x: caler(curseur.x), y: caler(curseur.y) } : a);
