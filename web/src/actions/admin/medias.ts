@@ -56,6 +56,30 @@ function fichierValide(fichier: FormDataEntryValue | null): File {
   return fichier;
 }
 
+// ---------- Effacement différé ----------
+// Une photo remplacée ou supprimée peut encore être affichée chez un visiteur qui a la page ouverte
+// (images chargées en défilant, agrandissement). On garde donc l'ancien fichier 24 h avant de l'effacer :
+// un petit fichier-marqueur « a-supprimer/<date>__<chemin> » dit quoi effacer et depuis quand.
+// Le stockage traite « / » (même encodé) comme un dossier et refuse « ~ » : dans le nom du marqueur, « / » devient « + ».
+const CORBEILLE = "a-supprimer";
+const DELAI_MS = 24 * 3600 * 1000;
+const versMarqueur = (chemin: string) => chemin.replaceAll("+", "").replaceAll("/", "+");
+const depuisMarqueur = (nom: string) => nom.split("__").slice(1).join("__").replaceAll("+", "/");
+
+async function effacerPlusTard(sb: Sb, chemin: string) {
+  const { error } = await sb.storage.from("medias").upload(`${CORBEILLE}/${Date.now()}__${versMarqueur(chemin)}`, new Blob(["."], { type: "text/plain" }), { contentType: "text/plain", upsert: true });
+  // Marqueur impossible : on efface tout de suite, comme avant (mieux qu'un fichier oublié pour toujours)
+  if (error) await sb.storage.from("medias").remove([chemin]);
+}
+
+/** Efface les fichiers mis de côté depuis plus de 24 h (appelé à chaque changement dans la médiathèque). */
+async function viderCorbeille(sb: Sb) {
+  const { data } = await sb.storage.from("medias").list(CORBEILLE, { limit: 200 });
+  const vieux = (data ?? []).filter((f) => Number(f.name.split("__")[0]) < Date.now() - DELAI_MS);
+  if (!vieux.length) return;
+  await sb.storage.from("medias").remove(vieux.flatMap((f) => [depuisMarqueur(f.name), `${CORBEILLE}/${f.name}`]));
+}
+
 async function televerserFichier(sb: Sb, categorie: string, fichier: File) {
   const ext = fichier.type === "image/png" ? "png" : fichier.type === "image/webp" ? "webp" : "jpg";
   const chemin = `${categorie}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
@@ -166,8 +190,9 @@ export async function remplacerPhoto(fd: FormData): Promise<Resultat> {
     const r = await sb.from("medias").update(champs).eq("id", id).select("id");
     if (r.error) await sb.storage.from("medias").remove([chemin]);
     verifierEcriture(r);
-    // L'ancien fichier ne sert plus : on l'efface du stockage
-    if (dansLeStockage(avant.chemin)) await sb.storage.from("medias").remove([avant.chemin]);
+    // L'ancien fichier ne sert plus : effacé dans 24 h (des visiteurs ont peut-être encore la page ouverte)
+    if (dansLeStockage(avant.chemin)) await effacerPlusTard(sb, avant.chemin);
+    await viderCorbeille(sb);
     rafraichir();
     return { ok: true, message: "Photo remplacée : même place, même album." };
   });
@@ -180,8 +205,8 @@ export async function supprimerMedia(fd: FormData): Promise<Resultat> {
     const r = await sb.from("medias").delete().eq("id", texte(fd, "id", { requis: true, max: 40 })).select("chemin, type, categorie");
     verifierEcriture(r);
     const m = r.data![0] as { chemin: string; type: "photo" | "video"; categorie: string };
-    if (dansLeStockage(m.chemin)) await sb.storage.from("medias").remove([m.chemin]);
-    await renumeroter(sb, { type: m.type, categorie: m.categorie });
+    if (dansLeStockage(m.chemin)) await effacerPlusTard(sb, m.chemin);
+    await Promise.all([renumeroter(sb, { type: m.type, categorie: m.categorie }), viderCorbeille(sb)]);
     rafraichir();
     return { ok: true, message: "Supprimé. Les suivantes ont remonté d'un rang." };
   });
