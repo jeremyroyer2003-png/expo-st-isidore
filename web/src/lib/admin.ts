@@ -46,11 +46,49 @@ export async function exigerRole(min: "editeur" | "gestionnaire" | "super_admin"
 }
 
 export const peutEditer = (p: Profil) => NIVEAU[p.role] >= NIVEAU.editeur;
+
+// =====================================================================
+// Sections (migration 0012) : un éditeur modifie une section s'il en est responsable,
+// ou si aucun éditeur n'en est responsable. Gestionnaires et super-admin : partout.
+// La base applique la même règle (peut_editer_section); ceci sert à cacher les boutons et à donner un message clair.
+// =====================================================================
+export type SectionAdmin = "kiosques" | "remisage" | "location" | "danse" | "messages" | "photos";
+type Resp = { section: string; profil_id: string; profils: { nom: string; courriel: string; role: Role } | null };
+
+/** Responsables de chaque section (lu une fois par requête). */
+const responsables = cache(async (): Promise<Resp[]> => {
+  const sb = await supabaseSession();
+  const { data } = await sb.from("responsables_sections").select("section, profil_id, profils(nom, courriel, role)");
+  return (data ?? []) as unknown as Resp[];
+});
+
+/** Peut modifier la section? Et sinon, qui en est responsable (pour le message). */
+export async function droitsSection(p: Profil, section: SectionAdmin): Promise<{ edition: boolean; responsables: string[] }> {
+  if (NIVEAU[p.role] < NIVEAU.editeur) return { edition: false, responsables: [] };
+  const editeurs = (await responsables()).filter((r) => r.section === section && r.profils?.role === "editeur");
+  const noms = editeurs.map((r) => r.profils!.nom || r.profils!.courriel);
+  if (NIVEAU[p.role] >= NIVEAU.gestionnaire) return { edition: true, responsables: noms };
+  return { edition: !editeurs.length || editeurs.some((r) => r.profil_id === p.id), responsables: noms };
+}
+
+/** Pour les actions d'une section : rôle d'éditeur ET droit sur la section. */
+export async function exigerSection(section: SectionAdmin) {
+  const r = await exigerRole("editeur");
+  if (r.role === "editeur") {
+    const { data: ok, error } = await r.sb.rpc("peut_editer_section", { s: section });
+    // Sans la migration 0012, la fonction n'existe pas encore : on garde l'ancienne règle (tous les éditeurs)
+    if (!error && ok === false) throw new ErreurSaisie("Un autre éditeur est responsable de cette section : vous pouvez la consulter, pas la modifier. Un gestionnaire peut changer les responsables.");
+  }
+  return r;
+}
+
+/** Section d'un type d'objet (paiements, annulations, relances). */
+export const SECTION_DU_TYPE: Record<string, SectionAdmin> = { kiosque: "kiosques", remisage: "remisage", salle: "location", danse: "danse" };
 /** Gestionnaire ou super-admin : peut gérer les comptes (le gestionnaire, sauf ceux des super-admins). */
 export const peutGererComptes = (p: Profil) => NIVEAU[p.role] >= NIVEAU.gestionnaire;
 
 /** Vérifie qu'une écriture a bien touché une ligne (sinon la RLS l'a refusée). */
 export function verifierEcriture(r: { error: { message: string } | null; data?: unknown[] | null }) {
   if (r.error) throw new Error(r.error.message);
-  if (Array.isArray(r.data) && r.data.length === 0) throw new ErreurSaisie("Rien n'a été modifié (accès refusé ou élément introuvable).");
+  if (Array.isArray(r.data) && r.data.length === 0) throw new ErreurSaisie("Rien n'a été modifié : quelqu'un d'autre vient peut-être de traiter cet élément, ou votre rôle ne le permet pas. Rechargez la page pour voir son état actuel.");
 }

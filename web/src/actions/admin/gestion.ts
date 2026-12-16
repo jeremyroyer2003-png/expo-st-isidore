@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath, revalidateTag } from "next/cache";
-import { exigerRole, verifierEcriture } from "@/lib/admin";
+import { exigerRole, exigerSection, SECTION_DU_TYPE, verifierEcriture } from "@/lib/admin";
 import { envoyerCourriel } from "@/lib/courriel";
 import * as G from "@/lib/courriel/gabarits";
 import { env } from "@/lib/env";
@@ -38,9 +38,9 @@ async function noter(sb: SupabaseClient, userId: string, type: TypeJournal, obje
 // =====================================================================
 export async function annulerEtRembourser(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { sb, userId } = await exigerRole("editeur");
     const type = texte(fd, "type", { requis: true, max: 10 }) as TypeObjet;
     if (!TABLES[type]) throw new ErreurSaisie("Type inconnu.");
+    const { sb, userId } = await exigerSection(SECTION_DU_TYPE[type]);
     const parQui: ParQui = fd.get("par") === "expo" ? "expo" : "client";
     const objetId = id(fd);
     const r = await annuler(sb, { type, objetId, parQui, fraisCents: dollars(fd, "frais", false) ?? 0, aviser: fd.get("aviser") === "oui" });
@@ -57,7 +57,7 @@ export async function annulerEtRembourser(fd: FormData): Promise<Resultat> {
 // =====================================================================
 export async function approuverKiosque(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { sb, userId } = await exigerRole("editeur");
+    const { sb, userId } = await exigerSection("kiosques");
     const demandeId = id(fd);
     const montant = dollars(fd, "montant")!;
     if (montant <= 0) throw new ErreurSaisie("Entrez le montant à payer.");
@@ -77,8 +77,9 @@ export async function approuverKiosque(fd: FormData): Promise<Resultat> {
 
 export async function refuserDemande(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { sb, userId } = await exigerRole("editeur");
     const type = texte(fd, "type", { requis: true }) as "kiosque" | "remisage";
+    if (type !== "kiosque" && type !== "remisage") throw new ErreurSaisie("Type inconnu.");
+    const { sb, userId } = await exigerSection(SECTION_DU_TYPE[type]);
     const table = type === "kiosque" ? "demandes_kiosque" : "demandes_remisage";
     const raison = texte(fd, "raison", { max: 1000 });
     const r = await sb.from(table).update({ statut: "refusee", notes_admin: raison }).eq("id", id(fd)).in("statut", ["en_attente", "entente"]).select("*");
@@ -96,7 +97,7 @@ export async function refuserDemande(fd: FormData): Promise<Resultat> {
 /** Kiosque extérieur : l'admin note l'entente conclue avec l'entreprise. */
 export async function noterEntente(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { sb, userId } = await exigerRole("editeur");
+    const { sb, userId } = await exigerSection("kiosques");
     const montant = dollars(fd, "montant")!;
     const demandeId = id(fd);
     verifierEcriture(await sb.from("demandes_kiosque").update({ statut: "entente", montant_cents: montant, notes_admin: texte(fd, "notes", { max: 2000 }) })
@@ -110,7 +111,7 @@ export async function noterEntente(fd: FormData): Promise<Resultat> {
 /** Kiosque extérieur : crée la facture Stripe (test) et l'envoie par courriel. */
 export async function envoyerFacture(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { sb, userId } = await exigerRole("editeur");
+    const { sb, userId } = await exigerSection("kiosques");
     const demandeId = id(fd);
     const { data: d } = await sb.from("demandes_kiosque").select("*").eq("id", demandeId).eq("type", "exterieur").eq("statut", "entente").single();
     if (!d?.montant_cents) throw new ErreurSaisie("Notez d'abord l'entente avec son montant.");
@@ -126,7 +127,7 @@ export async function envoyerFacture(fd: FormData): Promise<Resultat> {
 
 export async function majEmplacement(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { sb } = await exigerRole("editeur");
+    const { sb } = await exigerSection("kiosques");
     const champs = {
       code: texte(fd, "code", { requis: true, max: 10 }),
       x: nombre(fd, "x", { requis: true, min: 0, max: 23 }),
@@ -154,8 +155,9 @@ export async function majEmplacement(fd: FormData): Promise<Resultat> {
 // =====================================================================
 export async function renvoyerLien(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { sb, userId } = await exigerRole("editeur");
     const type = texte(fd, "type", { requis: true, max: 20 });
+    if (!SECTION_DU_TYPE[type]) throw new ErreurSaisie("Type inconnu.");
+    const { sb, userId } = await exigerSection(SECTION_DU_TYPE[type]);
     // « Relancer » (tableau de bord) : un courriel de rappel plutôt que le courriel d'origine
     const rappel = fd.get("rappel") === "oui";
     const objetId = id(fd);
@@ -197,7 +199,7 @@ export async function renvoyerLien(fd: FormData): Promise<Resultat> {
 // =====================================================================
 export async function approuverRemisage(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { sb, userId } = await exigerRole("editeur");
+    const { sb, userId } = await exigerSection("remisage");
     const total = dollars(fd, "total")!;
     const depot = dollars(fd, "depot")!;
     const { data: min } = await sb.from("prix").select("montant_cents").eq("cle", "remisage_depot_min").single();
@@ -221,7 +223,7 @@ export async function approuverRemisage(fd: FormData): Promise<Resultat> {
 /** Ajoute des créneaux : les journées choisies dans le calendrier (période, au besoin répétée chaque semaine). Remplace les créneaux libres qui chevauchent. */
 export async function ajouterCreneaux(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { sb } = await exigerRole("editeur");
+    const { sb } = await exigerSection("location");
     const salles = fd.getAll("salle").map(String).filter((s) => UUID.test(s));
     if (!salles.length) throw new ErreurSaisie("Choisissez au moins une salle.");
     const dates = [...new Set(fd.getAll("date").map(String).filter((j) => /^\d{4}-\d{2}-\d{2}$/.test(j)))].sort();
@@ -286,7 +288,7 @@ export async function ajouterCreneaux(fd: FormData): Promise<Resultat> {
 
 export async function basculerCreneau(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { sb, userId } = await exigerRole("editeur");
+    const { sb, userId } = await exigerSection("location");
     const action = texte(fd, "action", { requis: true });
     const creneau = id(fd);
     if (action === "supprimer") {
@@ -311,7 +313,7 @@ export async function basculerCreneau(fd: FormData): Promise<Resultat> {
 /** Verrouille une ou plusieurs dates (ex. tout l'hiver pendant le remisage), pour une salle ou toutes. */
 export async function verrouillerDate(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { sb, userId } = await exigerRole("editeur");
+    const { sb, userId } = await exigerSection("location");
     const dates = [...new Set(fd.getAll("date").map(String).filter((j) => /^\d{4}-\d{2}-\d{2}$/.test(j)))].sort();
     if (!dates.length) throw new ErreurSaisie("Choisissez au moins une date dans le calendrier.");
     const resp = String(fd.get("responsable") || "");
@@ -341,7 +343,7 @@ export async function verrouillerDate(fd: FormData): Promise<Resultat> {
 /** Déverrouille une date ou une période entière (plusieurs champs « id »). */
 export async function deverrouillerDate(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { sb } = await exigerRole("editeur");
+    const { sb } = await exigerSection("location");
     const ids = fd.getAll("id").map(String).filter((v) => UUID.test(v));
     if (!ids.length) throw new ErreurSaisie("Rien à déverrouiller.");
     verifierEcriture(await sb.from("dates_verrouillees").delete().in("id", ids).select("id"));
@@ -441,7 +443,7 @@ export async function majContenu(fd: FormData): Promise<Resultat> {
 
 export async function marquerMessage(fd: FormData): Promise<Resultat> {
   return traiter(async () => {
-    const { sb } = await exigerRole("editeur");
+    const { sb } = await exigerSection("messages");
     verifierEcriture(await sb.from("messages").update({ traite: fd.get("traite") === "oui" }).eq("id", id(fd)).select("id"));
     revalidatePath("/admin/messages");
     return { ok: true };

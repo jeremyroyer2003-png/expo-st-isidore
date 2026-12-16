@@ -2,8 +2,9 @@ import Exporter from "@/components/admin/Exporter";
 import Filtres from "@/components/admin/Filtres";
 import Historique from "@/components/admin/Historique";
 import Annulation from "@/components/admin/Annulation";
-import { Carte, LectureSeule, Statut, Tableau, Titre } from "@/components/admin/ui";
-import { exigerAdmin, peutEditer } from "@/lib/admin";
+import { Carte, Statut, Tableau, Titre } from "@/components/admin/ui";
+import { droitsSection, exigerAdmin } from "@/lib/admin";
+import LectureSeuleSection from "@/components/admin/LectureSeuleSection";
 import { argent, dateLongue, plage } from "@/lib/format";
 import { choix, dansPeriode, PERIODES, trier, type Option } from "@/lib/filtres";
 import { lireJournal } from "@/lib/journal";
@@ -20,7 +21,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
   const statut = choix(params.statut, STATUTS, "tous");
   const periode = choix(params.periode, PERIODES, "tout");
   const tri = choix(params.tri, TRIS, "date");
-  const edition = peutEditer(profil);
+  const { edition, responsables } = await droitsSection(profil, "location");
   const [{ data: resas }, { data: frais }] = await Promise.all([
     sb.from("reservations_salle").select("*, creneaux_salle(debut, fin, salles(nom))").order("cree_le", { ascending: false }).limit(300),
     sb.from("prix").select("montant_cents").eq("cle", "frais_annulation_salle").maybeSingle(),
@@ -45,7 +46,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
   return (
     <>
       <Titre sous="Les réservations payées en ligne. Une annulation rembourse le client moins les frais, et rouvre la date.">Salles réservées</Titre>
-      {!edition && <LectureSeule />}
+      {!edition && <LectureSeuleSection role={profil.role} responsables={responsables} />}
       <nav className="flex flex-wrap gap-2 mb-4" aria-label="Filtre">
         {[["a-venir", "À venir"], ["passees", "Passées"], ["toutes", "Toutes"]].map(([v, t]) => (
           <a key={v} href={onglet(v)} aria-current={voir === v ? "page" : undefined}

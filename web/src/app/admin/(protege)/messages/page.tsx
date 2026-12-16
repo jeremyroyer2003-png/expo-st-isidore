@@ -1,14 +1,14 @@
 import FormAction from "@/components/admin/FormAction";
 import { marquerMessage } from "@/actions/admin/gestion";
 import { Carte, Titre } from "@/components/admin/ui";
-import { exigerAdmin, peutEditer } from "@/lib/admin";
+import { droitsSection, exigerAdmin } from "@/lib/admin";
 import { dateHeure } from "@/lib/format";
 
 export const metadata = { title: "Messages" };
 
 export default async function Page() {
   const { sb, profil } = await exigerAdmin();
-  const edition = peutEditer(profil);
+  const { edition } = await droitsSection(profil, "messages");
   const { data } = await sb.from("messages").select("*").order("traite").order("cree_le", { ascending: false }).limit(300);
   return (
     <>

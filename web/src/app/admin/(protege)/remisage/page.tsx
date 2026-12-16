@@ -5,8 +5,9 @@ import Annulation from "@/components/admin/Annulation";
 import FormAction from "@/components/admin/FormAction";
 import LienPaiement from "@/components/admin/LienPaiement";
 import { approuverRemisage, refuserDemande } from "@/actions/admin/gestion";
-import { Carte, champCls, etiquetteCls, LectureSeule, Statut, Titre } from "@/components/admin/ui";
-import { exigerAdmin, peutEditer } from "@/lib/admin";
+import { Carte, champCls, etiquetteCls, Statut, Titre } from "@/components/admin/ui";
+import { droitsSection, exigerAdmin } from "@/lib/admin";
+import LectureSeuleSection from "@/components/admin/LectureSeuleSection";
 import { env } from "@/lib/env";
 import { argent, dateHeure } from "@/lib/format";
 import { choix, dansPeriode, PERIODES, trier, type Option } from "@/lib/filtres";
@@ -27,7 +28,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const statut = choix(params.statut ?? (params.voir === "toutes" ? "toutes" : undefined), STATUTS, "actives");
   const periode = choix(params.periode, PERIODES, "tout");
   const tri = choix(params.tri, TRIS, "a-traiter");
-  const edition = peutEditer(profil);
+  const { edition, responsables } = await droitsSection(profil, "remisage");
   const [{ data: demandes }, { data: prix }] = await Promise.all([
     sb.from("demandes_remisage").select("*").order("cree_le", { ascending: false }).limit(500),
     sb.from("prix").select("cle, montant_cents").in("cle", ["remisage_pied", "remisage_depot_min", "frais_annulation_remisage"]),
@@ -45,7 +46,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   return (
     <>
       <Titre sous={`Tarif actuel : ${argent(p.remisage_pied)} le pied · dépôt minimum : ${argent(p.remisage_depot_min)}. Approuver envoie au client le prix et le lien pour payer le dépôt.`}>Remisage d&apos;hiver</Titre>
-      {!edition && <LectureSeule />}
+      {!edition && <LectureSeuleSection role={profil.role} responsables={responsables} />}
       <Filtres statuts={STATUTS} statut={statut} periode={periode} tri={tri} tris={TRIS} libellePeriode="Dernière activité" total={liste.length}
         raccourcis={[["Dépôts payés ce mois-ci", "?statut=depot_paye&periode=mois&tri=recent"], ["Dépôt à payer depuis plus de 7 jours", "?statut=approuvee&periode=plus-7j&tri=ancien"]]}
         autres={<Exporter type="remisage" />} />

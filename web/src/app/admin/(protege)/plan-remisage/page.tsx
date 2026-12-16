@@ -1,13 +1,14 @@
 import EditeurPlan, { type DemandePlan } from "@/components/admin/plan/EditeurPlan";
-import { LectureSeule, Titre } from "@/components/admin/ui";
-import { exigerAdmin, peutEditer } from "@/lib/admin";
+import { Titre } from "@/components/admin/ui";
+import { droitsSection, exigerAdmin } from "@/lib/admin";
+import LectureSeuleSection from "@/components/admin/LectureSeuleSection";
 import { planValide } from "@/lib/plan-remisage";
 
 export const metadata = { title: "Plan du remisage" };
 
 export default async function Page() {
   const { sb, profil } = await exigerAdmin();
-  const edition = peutEditer(profil);
+  const { edition, responsables } = await droitsSection(profil, "remisage");
   const [plan, demandes] = await Promise.all([
     sb.from("plans_remisage").select("donnees, maj_le").eq("nom", "principal").maybeSingle(),
     sb.from("demandes_remisage").select("id, nom, type_vehicule, marque_modele, longueur_pi, largeur_pi, hauteur_pi, statut")
@@ -22,8 +23,8 @@ export default async function Page() {
   return (
     <>
       <Titre sous="Plan des bâtiments et des véhicules remisés, vu de haut, en pieds. Les bâtiments viennent d'un croquis satellite : corrigez leurs mesures dans le panneau Propriétés.">Plan du remisage</Titre>
-      {!edition && <LectureSeule />}
-      <EditeurPlan initial={initial} majLe={plan.data?.maj_le ?? null} peutModifier={edition} demandes={liste} tableManquante={tableManquante} />
+      {!edition && <LectureSeuleSection role={profil.role} responsables={responsables} />}
+      <EditeurPlan initial={initial} majLe={plan.data?.maj_le ?? null} peutModifier={edition} peutForcer={profil.role === "gestionnaire" || profil.role === "super_admin"} demandes={liste} tableManquante={tableManquante} />
     </>
   );
 }

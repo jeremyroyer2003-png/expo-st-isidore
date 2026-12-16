@@ -9,6 +9,7 @@ import {
 } from "@/lib/plan-remisage";
 import Vue3D from "./Vue3D";
 import ImportListe from "./ImportListe";
+import { EVENEMENT_PLAN_RECU, useVerrouPlan, type EtatVerrou, type PlanRecu } from "./useVerrouPlan";
 import { ajuster, optimiser, type Rapport } from "@/lib/plan-optimiseur";
 
 export type DemandePlan = { id: string; nom: string; type: string; modele: string; l: number; w: number | null; h: number | null; statut: string };
@@ -85,10 +86,19 @@ function flotteEssai(n: number, paye: boolean, depart = 1): Objet[] {
   });
 }
 
-export default function EditeurPlan({ initial, majLe, peutModifier, demandes, tableManquante }: {
-  initial: Plan | null; majLe: string | null; peutModifier: boolean; demandes: DemandePlan[]; tableManquante: boolean;
+export default function EditeurPlan({ initial, majLe: majLeInitial, peutModifier: droitModifier, peutForcer = false, demandes, tableManquante }: {
+  initial: Plan | null; majLe: string | null; peutModifier: boolean; peutForcer?: boolean; demandes: DemandePlan[]; tableManquante: boolean;
 }) {
   const [objets, setObjets] = useState<Objet[]>(() => (initial ?? PLAN_DEPART).objets);
+  const [majLe, setMajLe] = useState(majLeInitial);
+  const modifieRef = useRef(false);
+  // ---------- Verrou : une seule personne modifie le plan à la fois ----------
+  const verrou = useVerrouPlan({ droit: droitModifier && !tableManquante, majLe });
+  const assurerRef = useRef(verrou.assurer);
+  useEffect(() => { assurerRef.current = verrou.assurer; });
+  // Quelqu'un d'autre a la main : lecture seule
+  const peutModifier = droitModifier && verrou.etat.mode !== "autre";
+  const objetsRef = useRef(objets);
   const passe = useRef<Objet[][]>([]);
   const futur = useRef<Objet[][]>([]);
   const [selection, setSelection] = useState<string[]>([]);
@@ -123,6 +133,22 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   const [modifie, setModifie] = useState(false);
   const [brouillon, setBrouillon] = useState<Plan | null>(null);
   const [envoi, setEnvoi] = useState(false);
+  useEffect(() => { objetsRef.current = objets; modifieRef.current = modifie; });
+  // Toute modification (outil, glisser, calcul, import…) : on prend la main si on ne l'a pas déjà
+  useEffect(() => {
+    if (!modifie || !droitModifier) return;
+    assurerRef.current().then((ok) => { if (!ok) setMessage({ ok: false, texte: "Quelqu’un d’autre a la main sur le plan : vos changements ne pourront pas être enregistrés." }); });
+  }, [objets, modifie, droitModifier]);
+  // Quelqu'un d'autre a enregistré : on affiche sa version. Nos changements non enregistrés restent proposés en brouillon.
+  useEffect(() => {
+    const recu = (e: Event) => {
+      const { donnees, majLe: quand } = (e as CustomEvent<PlanRecu>).detail;
+      if (modifieRef.current) setBrouillon({ version: 1, objets: objetsRef.current });
+      setObjets(donnees.objets); passe.current = []; futur.current = []; setModifie(false); setMajLe(quand);
+    };
+    window.addEventListener(EVENEMENT_PLAN_RECU, recu);
+    return () => window.removeEventListener(EVENEMENT_PLAN_RECU, recu);
+  }, []);
   const svgRef = useRef<SVGSVGElement>(null);
   const zone2dRef = useRef<HTMLDivElement>(null);
   const fichierRef = useRef<HTMLInputElement>(null);
@@ -391,7 +417,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     const r = await enregistrerPlan(NOM_PLAN, JSON.stringify({ version: 1, objets }));
     setEnvoi(false);
     setMessage(r.ok ? { ok: true, texte: r.message ?? "Enregistré." } : { ok: false, texte: r.erreur });
-    if (r.ok) { setModifie(false); localStorage.removeItem(CLE_BROUILLON); }
+    if (r.ok) { setModifie(false); localStorage.removeItem(CLE_BROUILLON); if (r.majLe) setMajLe(r.majLe); }
   };
   const telecharger = (nom: string, contenu: string, type: string) => {
     const a = document.createElement("a");
@@ -410,7 +436,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   useEffect(() => {
     const touche = (e: KeyboardEvent) => {
       const cible = e.target as HTMLElement;
-      if (cible.closest("input, textarea, select")) return;
+      if (cible instanceof Element && cible.closest("input, textarea, select")) return;
       if (!actifRef.current) return;       // raccourcis seulement quand le dessin est actif
       if (e.key === "Escape" && !selection.length) { if (pleinEcran) { setPleinEcran(false); return; } actifRef.current = false; setActif(false); return; }
       const ctrl = e.ctrlKey || e.metaKey;
@@ -654,6 +680,8 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     <div className="grid gap-4 2xl:grid-cols-[1fr_320px]">
       <div className="min-w-0">
         {tableManquante && <p className="mb-3 border-2 border-encre bg-moutarde px-3 py-2 text-[14px]">La table du plan n’existe pas encore dans Supabase (migration 0011). Le plan est gardé dans ce navigateur seulement.</p>}
+        <BandeauVerrou etat={verrou.etat} droit={droitModifier} peutForcer={peutForcer} modifie={modifie}
+          prendre={async (forcer) => { const ok = await verrou.assurer(forcer); if (!ok && forcer) setMessage({ ok: false, texte: "Impossible de prendre la main." }); }} />
         {brouillon && (
           <p className="mb-3 flex flex-wrap items-center gap-3 border-2 border-encre bg-[#FFF3D1] px-3 py-2 text-[14px]">
             Un brouillon non enregistré existe dans ce navigateur.
@@ -1187,4 +1215,29 @@ function BarresPleinEcran({ seul, pos, problemes, modifiable, fermer, toutVoir, 
       )}
     </>
   );
+}
+
+/** Qui modifie le plan en ce moment (verrou, migration 0012). */
+function BandeauVerrou({ etat, droit, peutForcer, modifie, prendre }: { etat: EtatVerrou; droit: boolean; peutForcer: boolean; modifie: boolean; prendre: (forcer: boolean) => void }) {
+  if (!droit || etat.mode === "sansVerrou" || etat.mode === "inconnu") return null;
+  const cadre = "mb-3 flex flex-wrap items-center gap-3 border-2 border-encre px-3 py-2 text-[14px]";
+  const btn = "min-h-[36px] px-2.5 border-2 border-encre bg-white font-etiquette font-bold text-[14px] hover:bg-kraft";
+  if (etat.mode === "autre") {
+    const depuis = etat.depuis ? new Date(etat.depuis).toLocaleTimeString("fr-CA", { hour: "2-digit", minute: "2-digit" }) : null;
+    return (
+      <p className={`${cadre} bg-[#F6D6CF]`} role="status">
+        <span>🔒 <strong>{etat.parNom ?? "Quelqu’un"}</strong> modifie le plan en ce moment{depuis ? ` (actif à ${depuis})` : ""}. Vous le voyez en <strong>lecture seule</strong>; il se libère après 1 minute sans activité et la page se met à jour toute seule.</span>
+        {peutForcer && <button type="button" className={btn} onClick={() => { if (confirm("Prendre la main? L’autre personne ne pourra plus enregistrer ses changements.")) prendre(true); }}>Prendre la main quand même</button>}
+      </p>
+    );
+  }
+  if (etat.mode === "libre" && etat.perdu) {
+    return (
+      <p className={`${cadre} bg-[#FFF3D1]`} role="status">
+        <span>Après 1 minute sans activité, vous avez laissé la main sur le plan.{modifie ? " Vos changements non enregistrés sont gardés : cliquez Enregistrer (ou continuez à modifier) pour reprendre la main." : " Elle revient dès que vous modifiez quelque chose."}</span>
+      </p>
+    );
+  }
+  if (etat.mode === "moi") return <p className={`${cadre} bg-[#E3EDD5]`} role="status">✎ Vous avez la main sur le plan : les autres le voient en lecture seule. Elle se libère après 1 minute sans activité.</p>;
+  return null;
 }

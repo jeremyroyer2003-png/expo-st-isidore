@@ -5,7 +5,7 @@ import FormAction from "@/components/admin/FormAction";
 import { renvoyerLien } from "@/actions/admin/gestion";
 import { lireJournal } from "@/lib/journal";
 import { Carte, Chiffre, Statut, Tableau, Titre } from "@/components/admin/ui";
-import { exigerAdmin, peutEditer } from "@/lib/admin";
+import { droitsSection, exigerAdmin } from "@/lib/admin";
 import { argent, dateHeure, dateLongue } from "@/lib/format";
 import { completerEmplacement, completerEmplacements } from "@/lib/kiosques";
 import { SECTIONS, type Section } from "@/lib/avis";
@@ -29,6 +29,7 @@ export default async function Page() {
   const debutMois = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString();
   const maintenant = new Date().toISOString();
   const nb = { count: "exact", head: true } as const;
+  const droitsP = Promise.all([droitsSection(profil, "kiosques"), droitsSection(profil, "remisage")]);
   // Tout part en même temps : chaque aller-retour vers la base attendu l'un après l'autre se sent sur un cellulaire
   const [mesResp, kiosques, remisages, messages, aVenir, prochaines, paiementsMois, recents, courriels] = await Promise.all([
     sb.from("responsables_sections").select("section").eq("profil_id", profil.id).then((r) => r.data),
@@ -92,7 +93,9 @@ export default async function Page() {
     const rappels = (journal.get(t.cle) ?? []).filter((e) => e.action === "Rappel de paiement envoyé");
     if (rappels.length && t.relance) t.relance.dernier = age(rappels[rappels.length - 1].cree_le).texte.replace("depuis", "il y a").replace("il y a hier", "hier");
   }
-  const edition = peutEditer(profil);
+  // Relances : seulement pour les sections que la personne peut modifier
+  const [droitK, droitR] = await droitsP;
+  const peutRelancer = { kiosque: droitK.edition, remisage: droitR.edition };
 
   const nbKiosques = (kiosques.data ?? []).filter((k) => ["en_attente", "entente"].includes(k.statut)).length;
   const nbRemisages = (remisages.data ?? []).filter((r) => r.statut === "en_attente").length;
@@ -114,7 +117,7 @@ export default async function Page() {
         {t.relance?.dernier && <span className="block text-[13px] text-gris-brun">Dernier rappel : {t.relance.dernier}</span>}
       </p>
       <span className="flex flex-wrap items-start gap-2">
-        {t.relance && edition && (
+        {t.relance && peutRelancer[t.relance.type] && (
           <FormAction action={renvoyerLien} bouton="Envoyer un rappel" style="secondaire" enLigne confirmer={`Envoyer un courriel de rappel de paiement à ${t.qui}?`}>
             <input type="hidden" name="id" value={t.relance.id} />
             <input type="hidden" name="type" value={t.relance.type} />

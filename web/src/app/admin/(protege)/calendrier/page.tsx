@@ -2,8 +2,9 @@ import BoutonDeroulant from "@/components/admin/BoutonDeroulant";
 import ChoixDates from "@/components/admin/ChoixDates";
 import FormAction from "@/components/admin/FormAction";
 import { ajouterCreneaux, basculerCreneau, deverrouillerDate, verrouillerDate } from "@/actions/admin/gestion";
-import { Carte, champCls, etiquetteCls, LectureSeule, Statut, Titre } from "@/components/admin/ui";
-import { exigerAdmin, peutEditer } from "@/lib/admin";
+import { Carte, champCls, etiquetteCls, Statut, Titre } from "@/components/admin/ui";
+import { droitsSection, exigerAdmin } from "@/lib/admin";
+import LectureSeuleSection from "@/components/admin/LectureSeuleSection";
 import { argent, dateCourte, dateLongue, heure, jourLocal, plage } from "@/lib/format";
 
 export const metadata = { title: "Calendrier des salles" };
@@ -21,7 +22,7 @@ const LEGENDE: [string, string][] = [["ouvert", "Libre (offert au public)"], ["r
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ mois?: string; salle?: string; jour?: string }> }) {
   const { sb, profil } = await exigerAdmin();
-  const edition = peutEditer(profil);
+  const { edition, responsables } = await droitsSection(profil, "location");
   const params = await searchParams;
   const auj = jourLocal(new Date());
   const mois = /^\d{4}-\d{2}$/.test(params.mois ?? "") ? params.mois! : auj.slice(0, 7);
@@ -72,7 +73,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   return (
     <>
       <Titre sous="Les créneaux « ouverts » apparaissent au public et se réservent en ligne. Verrouillez un créneau ou une date entière pour la bloquer (entretien, événement de l'Expo…).">Calendrier des salles</Titre>
-      {!edition && <LectureSeule />}
+      {!edition && <LectureSeuleSection role={profil.role} responsables={responsables} />}
       <div className="grid gap-6 xl:grid-cols-[1.5fr_1fr] items-start">
         <Carte
           titre={<span className="capitalize">{titreMois}</span>}

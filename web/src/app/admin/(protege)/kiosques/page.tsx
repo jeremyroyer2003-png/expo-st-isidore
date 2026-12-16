@@ -5,8 +5,9 @@ import Annulation from "@/components/admin/Annulation";
 import FormAction from "@/components/admin/FormAction";
 import LienPaiement from "@/components/admin/LienPaiement";
 import { approuverKiosque, envoyerFacture, majEmplacement, noterEntente, refuserDemande } from "@/actions/admin/gestion";
-import { Carte, champCls, etiquetteCls, LectureSeule, Statut, Tableau, Titre } from "@/components/admin/ui";
-import { exigerAdmin, peutEditer } from "@/lib/admin";
+import { Carte, champCls, etiquetteCls, Statut, Tableau, Titre } from "@/components/admin/ui";
+import { droitsSection, exigerAdmin } from "@/lib/admin";
+import LectureSeuleSection from "@/components/admin/LectureSeuleSection";
 import { env } from "@/lib/env";
 import { argent, dateHeure } from "@/lib/format";
 import { choix, dansPeriode, PERIODES, trier, type Option } from "@/lib/filtres";
@@ -38,7 +39,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
   const statut = choix(params.statut, STATUTS, "actives");
   const periode = choix(params.periode, PERIODES, "tout");
   const tri = choix(params.tri, TRIS, "a-traiter");
-  const edition = peutEditer(profil);
+  const { edition, responsables } = await droitsSection(profil, "kiosques");
   const [{ data: demandes }, { data: emps }, { data: prix }] = await Promise.all([
     sb.from("demandes_kiosque").select("*, emplacements_kiosque(code, prix_cents)").order("cree_le", { ascending: false }).limit(500),
     sb.from("emplacements_kiosque").select("*").order("code"),
@@ -62,7 +63,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
   return (
     <>
       <Titre sous="Intérieur : approuver tient l'emplacement et envoie le lien de paiement; il est confirmé une fois payé. Extérieur : notez l'entente, puis envoyez la facture Stripe.">Kiosques</Titre>
-      {!edition && <LectureSeule />}
+      {!edition && <LectureSeuleSection role={profil.role} responsables={responsables} />}
       <nav className="flex flex-wrap gap-2 mb-4" aria-label="Sections">{onglet("demandes", `Demandes en cours (${nbActives})`)}{onglet("plan", "Emplacements du plan")}</nav>
 
       {voir === "demandes" && (

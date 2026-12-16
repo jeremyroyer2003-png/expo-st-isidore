@@ -2,8 +2,9 @@ import Exporter from "@/components/admin/Exporter";
 import Filtres from "@/components/admin/Filtres";
 import Historique from "@/components/admin/Historique";
 import Annulation from "@/components/admin/Annulation";
-import { Carte, Chiffre, LectureSeule, Statut, Tableau, Titre } from "@/components/admin/ui";
-import { exigerAdmin, peutEditer } from "@/lib/admin";
+import { Carte, Chiffre, Statut, Tableau, Titre } from "@/components/admin/ui";
+import { droitsSection, exigerAdmin } from "@/lib/admin";
+import LectureSeuleSection from "@/components/admin/LectureSeuleSection";
 import { argent, dateHeure } from "@/lib/format";
 import { choix, dansPeriode, PERIODES, trier, type Option } from "@/lib/filtres";
 import { lireJournal } from "@/lib/journal";
@@ -15,7 +16,7 @@ const TRIS: Option[] = [["recent", "Plus récentes"], ["ancien", "Plus anciennes
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ statut?: string; periode?: string; tri?: string }> }) {
   const { sb, profil } = await exigerAdmin();
-  const edition = peutEditer(profil);
+  const { edition, responsables } = await droitsSection(profil, "danse");
   const params = await searchParams;
   const statut = choix(params.statut, STATUTS, "tous");
   const periode = choix(params.periode, PERIODES, "tout");
@@ -31,7 +32,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   return (
     <>
       <Titre sous="Inscriptions payées en ligne. Les prix des forfaits se changent dans « Prix ». Pas de dépôt minimum ni de frais d'annulation par défaut pour la danse.">Danse country</Titre>
-      {!edition && <LectureSeule />}
+      {!edition && <LectureSeuleSection role={profil.role} responsables={responsables} />}
       <div className="grid gap-4 grid-cols-2 lg:grid-cols-3 mb-6">
         <Chiffre valeur={payees.length} libelle="Inscriptions payées" ton="olive" />
         <Chiffre valeur={personnes} libelle="Personnes inscrites" ton="jean" />
