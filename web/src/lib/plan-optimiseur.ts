@@ -15,7 +15,7 @@ import { DEGAGEMENT, DEGAGEMENT_HAUT, fondDe, sensDe, type Fond, type Objet, typ
 const D = DEGAGEMENT;
 const EPS = 1e-6;
 
-type Aire = { nom: string; bat: Objet; zone: Objet; sens: Sens; fond: Fond; vSuivant: number; vFin: number; n: number };
+type Aire = { nom: string; bat: Objet; zone: Objet; sens: Sens; fond: Fond; vSuivant: number; vFin: number; n: number; exclus: Objet[] };   // exclus : secteurs à contourner
 type Segment = {
   aire: Aire; voie: number;
   u0: number; u1: number;      // début / fin le long de la voie (pieds)
@@ -63,19 +63,22 @@ export function optimiser(objets: Objet[], vehicules: Objet[], options: Options 
     ...fixes.map((v) => ({ ...v, type: "interdit" as const, x: v.x - D, y: v.y - D, l: v.l + 2 * D, w: v.w + 2 * D })),
   ];
 
-  // Aires : les secteurs d'un bâtiment s'il en a, sinon le bâtiment entier. Granges, autres, palais en dernier.
+  // Aires : chaque secteur dans son sens, puis le reste du bâtiment (secteurs contournés) dans le sens du bâtiment.
+  // Granges, autres, palais en dernier.
   const rang = (o: Objet) => (/^G\d+$/.test(o.nom) ? 0 : o.nom.startsWith("Palais") ? 2 : 1);
   const batiments = objets.filter((o) => o.type === "batiment" && !exclure.has(o.nom))
     .sort((a, b) => rang(a) - rang(b) || a.nom.localeCompare(b.nom, "fr", { numeric: true }));
   const secteurs = objets.filter((o) => o.type === "secteur");
   const aires: Aire[] = batiments.flatMap((b) => {
     const siens = secteurs.filter((s) => centreDans(s, b));
-    return (siens.length ? siens : [b]).map((z) => {
+    return [...siens, b].map((z) => {
       // Un secteur ne dépasse pas les murs de son bâtiment
       const x0 = Math.max(z.x, b.x), y0 = Math.max(z.y, b.y);
       const zone = { ...z, x: x0, y: y0, l: Math.min(z.x + z.l, b.x + b.l) - x0, w: Math.min(z.y + z.w, b.y + b.w) - y0 };
       const sens = sensDe(z), r = uv(zone, sens);
-      return { nom: siens.length ? `${b.nom} · ${z.nom}` : b.nom, bat: b, zone, sens, fond: fondDe(z), vSuivant: r.v, vFin: r.v + r.lv, n: 0 };
+      const reste = z === b && siens.length > 0;
+      return { nom: z === b ? (reste ? `${b.nom} · hors secteurs` : b.nom) : `${b.nom} · ${z.nom}`, bat: b, zone, sens, fond: fondDe(z), vSuivant: r.v, vFin: r.v + r.lv, n: 0,
+        exclus: reste ? siens.map((s2) => ({ ...s2, type: "interdit" as const })) : [] };
     });
   });
 
@@ -91,7 +94,7 @@ export function optimiser(objets: Objet[], vehicules: Objet[], options: Options 
     const v1 = v0 + larg;
     a.vSuivant = v1; const voie = ++a.n;
     const hBat = a.bat.h - DEGAGEMENT_HAUT;
-    const touche = obstacles.map((o) => ({ o, ...uv(o, a.sens) }))
+    const touche = [...obstacles, ...a.exclus].map((o) => ({ o, ...uv(o, a.sens) }))
       .filter((r) => r.v < v1 - EPS && r.v + r.lv > v0 + EPS && r.u < z.u + z.lu && r.u + r.lu > z.u);
     const coupes = [...new Set([z.u, z.u + z.lu, ...touche.flatMap((r) => [r.u, r.u + r.lu])])]
       .filter((c) => c >= z.u && c <= z.u + z.lu).sort((p, q) => p - q);

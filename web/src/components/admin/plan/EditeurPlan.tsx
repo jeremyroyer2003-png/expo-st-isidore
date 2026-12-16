@@ -272,6 +272,18 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     setVue({ z, px: r.width / 2 - (o.x + o.l / 2) * z, py: r.height / 2 - (o.y + o.w / 2) * z });
   };
   useEffect(() => { toutVoir(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Afficher ou cacher la 3D change la largeur du plan : on recadre sur tous les bâtiments une fois la mise en page faite
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      const r = svgRef.current?.getBoundingClientRect(); const bats = objets.filter((o) => o.type === "batiment");
+      if (!r || !bats.length) return;
+      const minX = Math.min(...bats.map((o) => o.x)), maxX = Math.max(...bats.map((o) => o.x + o.l));
+      const minY = Math.min(...bats.map((o) => o.y)), maxY = Math.max(...bats.map((o) => o.y + o.w));
+      const z = Math.min((r.width - 80) / (maxX - minX || 1), (r.height - 80) / (maxY - minY || 1));
+      setVue({ z, px: 40 - minX * z + (r.width - 80 - (maxX - minX) * z) / 2, py: 40 - minY * z + (r.height - 80 - (maxY - minY) * z) / 2 });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [voir3d]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Placer une demande de remisage : première place libre (bâtiment choisi, sinon le premier qui a de la place)
   const placerDemandes = (liste: DemandePlan[]) => {
@@ -662,7 +674,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
 
         {/* Zone de dessin */}
         <div ref={travailRef} className={`mt-2 grid gap-2 p-1 transition-colors ${actif ? "bg-rouge" : "bg-transparent"} ${voir3d ? "lg:grid-cols-2" : ""}`}>
-        <p className={`lg:col-span-2 px-1 text-[13px] font-etiquette font-bold ${actif ? "text-creme" : "text-gris-brun"}`}>
+        <p className={`${voir3d ? "lg:col-span-2" : ""} px-1 text-[13px] font-etiquette font-bold ${actif ? "text-creme" : "text-gris-brun"}`}>
           {actif ? "Dessin actif : molette = zoom, raccourcis clavier. Cliquez à l’extérieur (ou Échap) pour revenir à la page." : "Cliquez dans le dessin pour travailler dedans. Avant ça, la molette fait défiler la page normalement."}
         </p>
         <div ref={zone2dRef} className="h-[62vh] min-h-[420px] border-[3px] border-encre bg-white relative overflow-hidden">
@@ -938,7 +950,7 @@ function Proprietes({ o, modifiable, majObjet, problemes, ajouter }: { o: Objet;
           </label>
         </>
       )}
-      {o.type === "secteur" && <p className="basis-full text-[13px] text-gris-brun">Un bâtiment qui a des secteurs est rempli secteur par secteur, chacun dans son sens. Ce qui n’est dans aucun secteur reste vide.</p>}
+      {o.type === "secteur" && <p className="basis-full text-[13px] text-gris-brun">Un bâtiment qui a des secteurs est rempli secteur par secteur, chacun dans son sens. Ce qui n’est dans aucun secteur est rempli ensuite dans le sens du bâtiment, en contournant les secteurs.</p>}
       {o.type === "vehicule" && (
         <div className="flex flex-wrap items-center gap-3 self-center text-[14px]">
           <label className="inline-flex items-center gap-1"><input type="checkbox" checked={!!o.fait} disabled={!modifiable} onChange={(e) => majObjet(o.id, { fait: e.target.checked })} /> Rentré (ne bouge plus)</label>
