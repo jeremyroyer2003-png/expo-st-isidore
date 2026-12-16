@@ -21,9 +21,11 @@ export async function proxy(request: NextRequest) {
       },
     },
   });
-  const { data } = await supabase.auth.getUser();
+  // getClaims : rafraîchit la session au besoin et vérifie la signature du jeton localement (clés ES256),
+  // sans aller-retour vers Supabase Auth à chaque page (getUser en faisait un)
+  const { data } = await supabase.auth.getClaims();
   const page = request.nextUrl.pathname;
-  if (!data.user && page !== "/admin/connexion") {
+  if (!data?.claims.sub && page !== "/admin/connexion") {
     const cible = request.nextUrl.clone();
     cible.pathname = "/admin/connexion";
     cible.searchParams.set("suite", page);

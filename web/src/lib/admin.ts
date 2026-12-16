@@ -14,6 +14,15 @@ export type Profil = { id: string; courriel: string; nom: string; role: Role };
 export const MAX_GESTIONNAIRES = 3;
 export const NOMS_ROLES: Record<Role, string> = { super_admin: "Super-admin", gestionnaire: "Gestionnaire", editeur: "Éditeur", lecteur: "Lecteur" };
 
+type Resp = { section: string; profil_id: string; profils: { nom: string; courriel: string; role: Role } | null };
+
+/** Responsables de chaque section (lu une fois par requête). */
+const responsables = cache(async (): Promise<Resp[]> => {
+  const sb = await supabaseSession();
+  const { data } = await sb.from("responsables_sections").select("section, profil_id, profils(nom, courriel, role)");
+  return (data ?? []) as unknown as Resp[];
+});
+
 /**
  * Pour les pages : renvoie le profil ou redirige vers la connexion.
  * cache() : le layout et la page appellent tous deux exigerAdmin; une seule vérification par chargement de page.
@@ -26,7 +35,11 @@ export const exigerAdmin = cache(async (): Promise<{ sb: Awaited<ReturnType<type
   const { data: c } = await sb.auth.getClaims();
   const id = c?.claims.sub;
   if (!id) redirect("/admin/connexion");
-  const { data: profil } = await sb.from("profils").select("id, courriel, nom, role").eq("id", id).maybeSingle();
+  // Les responsables des sections partent en même temps (presque toutes les pages en ont besoin)
+  const [{ data: profil }] = await Promise.all([
+    sb.from("profils").select("id, courriel, nom, role").eq("id", id).maybeSingle(),
+    responsables(),
+  ]);
   if (!profil) redirect("/admin/connexion?erreur=acces");
   return { sb, profil: profil as Profil };
 });
@@ -37,12 +50,13 @@ const NIVEAU: Record<Role, number> = { lecteur: 0, editeur: 1, gestionnaire: 2, 
 /** Pour les actions : vérifie le rôle (éditeur, gestionnaire ou super-admin) avant toute écriture. */
 export async function exigerRole(min: "editeur" | "gestionnaire" | "super_admin") {
   const sb = await supabaseSession();
-  const { data: u } = await sb.auth.getUser();
-  if (!u.user) throw new ErreurSaisie("Votre session a expiré. Reconnectez-vous.");
+  const { data: c } = await sb.auth.getClaims();
+  const userId = c?.claims.sub;
+  if (!userId) throw new ErreurSaisie("Votre session a expiré. Reconnectez-vous.");
   const { data: role } = await sb.rpc("role_admin");
   const ok = (NIVEAU[role as Role] ?? -1) >= NIVEAU[min];
   if (!ok) throw new ErreurSaisie("Votre rôle ne permet pas cette action (lecture seule).");
-  return { sb, userId: u.user.id, role: role as Role };
+  return { sb, userId, role: role as Role };
 }
 
 export const peutEditer = (p: Profil) => NIVEAU[p.role] >= NIVEAU.editeur;
@@ -53,15 +67,6 @@ export const peutEditer = (p: Profil) => NIVEAU[p.role] >= NIVEAU.editeur;
 // La base applique la même règle (peut_editer_section); ceci sert à cacher les boutons et à donner un message clair.
 // =====================================================================
 export type SectionAdmin = "kiosques" | "remisage" | "location" | "danse" | "messages" | "photos";
-type Resp = { section: string; profil_id: string; profils: { nom: string; courriel: string; role: Role } | null };
-
-/** Responsables de chaque section (lu une fois par requête). */
-const responsables = cache(async (): Promise<Resp[]> => {
-  const sb = await supabaseSession();
-  const { data } = await sb.from("responsables_sections").select("section, profil_id, profils(nom, courriel, role)");
-  return (data ?? []) as unknown as Resp[];
-});
-
 /** Peut modifier la section? Et sinon, qui en est responsable (pour le message). */
 export async function droitsSection(p: Profil, section: SectionAdmin): Promise<{ edition: boolean; responsables: string[] }> {
   if (NIVEAU[p.role] < NIVEAU.editeur) return { edition: false, responsables: [] };
