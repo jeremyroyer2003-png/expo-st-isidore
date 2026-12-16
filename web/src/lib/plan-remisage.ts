@@ -1,7 +1,9 @@
 // Plan de remisage : types, bâtiments de départ (croquis satellite v2) et règles de vérification.
 // Toutes les mesures sont en pieds. x vers l'est, y vers le sud (comme l'écran).
 
-export type TypeObjet = "batiment" | "vehicule";
+/** batiment · vehicule · interdit (zone sans véhicule) · plafond (zone plus basse, h = hauteur libre) · poteau */
+export type TypeObjet = "batiment" | "vehicule" | "interdit" | "plafond" | "poteau";
+export const TYPES: TypeObjet[] = ["batiment", "vehicule", "interdit", "plafond", "poteau"];
 
 export type Objet = {
   id: string;
@@ -100,6 +102,15 @@ export function verifier(objets: Objet[]): Map<string, string[]> {
       }
     }
   }
+  // Zones interdites, plafonds bas et poteaux
+  const obstacles = objets.filter((o) => o.type === "interdit" || o.type === "plafond" || o.type === "poteau");
+  for (const v of vehicules) {
+    for (const z of obstacles) {
+      if (z.type === "poteau" && chevauche(v, z, DEGAGEMENT)) ajouter(v.id, `Touche ${z.nom}`);
+      else if (z.type === "interdit" && chevauche(v, z)) ajouter(v.id, `Dans ${z.nom}`);
+      else if (z.type === "plafond" && chevauche(v, z) && v.h > z.h - DEGAGEMENT_HAUT) ajouter(v.id, `Trop haut sous ${z.nom} (${piedsPouces(v.h)} > ${piedsPouces(z.h - DEGAGEMENT_HAUT)})`);
+    }
+  }
   return pb;
 }
 
@@ -110,10 +121,15 @@ export function verifier(objets: Objet[]): Map<string, string[]> {
 export function premierePlace(v: Objet, b: Objet, objets: Objet[], pas = 0.5): { x: number; y: number } | null {
   if (v.h > b.h - DEGAGEMENT_HAUT) return null;
   const autres = objets.filter((o) => o.type === "vehicule" && o.id !== v.id);
+  // Obstacles : marge à respecter pour chacun (véhicule 3 po, poteau 1,5 po, zones 0)
+  const bloque = (e: Objet) =>
+    autres.some((o) => chevauche(e, o, 2 * DEGAGEMENT)) ||
+    objets.some((o) => (o.type === "poteau" && chevauche(e, o, DEGAGEMENT)) || (o.type === "interdit" && chevauche(e, o)) ||
+      (o.type === "plafond" && v.h > o.h - DEGAGEMENT_HAUT && chevauche(e, o)));
   for (let x = b.x + DEGAGEMENT; x + v.l <= b.x + b.l - DEGAGEMENT + 1e-9; x += pas) {
     for (let y = b.y + DEGAGEMENT; y + v.w <= b.y + b.w - DEGAGEMENT + 1e-9; y += pas) {
       const essai = { ...v, x, y };
-      if (!autres.some((o) => chevauche(essai, o, 2 * DEGAGEMENT))) return { x: Math.ceil(x * 1000 - 1e-6) / 1000, y: Math.ceil(y * 1000 - 1e-6) / 1000 };
+      if (!bloque(essai)) return { x: Math.ceil(x * 1000 - 1e-6) / 1000, y: Math.ceil(y * 1000 - 1e-6) / 1000 };
     }
   }
   return null;
@@ -124,7 +140,7 @@ export function versDxf(objets: Objet[]): string {
   const maxY = Math.max(0, ...objets.map((o) => o.y + o.w));
   const l: (string | number)[] = [0, "SECTION", 2, "HEADER", 9, "$INSUNITS", 70, 2, 0, "ENDSEC", 0, "SECTION", 2, "ENTITIES"];
   for (const o of objets) {
-    const calque = o.type === "batiment" ? "BATIMENTS" : "VEHICULES";
+    const calque = { batiment: "BATIMENTS", vehicule: "VEHICULES", interdit: "ZONES_INTERDITES", plafond: "PLAFONDS_BAS", poteau: "POTEAUX" }[o.type];
     const Y = (y: number) => (maxY - y).toFixed(3);
     l.push(0, "POLYLINE", 8, calque, 66, 1, 70, 1);
     for (const [x, y] of [[o.x, o.y], [o.x + o.l, o.y], [o.x + o.l, o.y + o.w], [o.x, o.y + o.w]]) l.push(0, "VERTEX", 8, calque, 10, x.toFixed(3), 20, Y(y), 30, 0);
@@ -139,6 +155,6 @@ export function planValide(x: unknown): x is Plan {
   if (!x || typeof x !== "object") return false;
   const p = x as Plan;
   return p.version === 1 && Array.isArray(p.objets) && p.objets.every((o) =>
-    o && typeof o.id === "string" && (o.type === "batiment" || o.type === "vehicule") && typeof o.nom === "string" &&
+    o && typeof o.id === "string" && TYPES.includes(o.type) && typeof o.nom === "string" &&
     [o.x, o.y, o.l, o.w, o.h].every((n) => typeof n === "number" && Number.isFinite(n)));
 }

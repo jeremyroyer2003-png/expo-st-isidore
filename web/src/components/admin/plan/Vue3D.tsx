@@ -1,8 +1,8 @@
 "use client";
 // Vue 3D isométrique (sans librairie) : bâtiments transparents, véhicules en volumes.
 // Glisser = déplacer la vue · molette = zoom · boutons = tourner de 90°.
-import { useMemo, useRef, useState } from "react";
-import type { Objet } from "@/lib/plan-remisage";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { batimentDe, type Objet } from "@/lib/plan-remisage";
 
 type P3 = [number, number, number];
 
@@ -12,6 +12,19 @@ export default function Vue3D({ objets, selection, problemes }: { objets: Objet[
   const [zoom, setZoom] = useState(1);
   const [decal, setDecal] = useState({ x: 0, y: 0 });
   const glisse = useRef<{ x: number; y: number; dx: number; dy: number } | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  // Molette : écouteur natif non passif pour ne pas faire défiler la page en même temps
+  useEffect(() => {
+    const svg = svgRef.current; if (!svg) return;
+    const molette = (e: WheelEvent) => {
+      e.preventDefault();
+      const delta = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+      const f = Math.exp(-Math.max(-120, Math.min(120, delta)) * 0.0018);
+      setZoom((z) => Math.min(20, Math.max(0.5, z * f)));
+    };
+    svg.addEventListener("wheel", molette, { passive: false });
+    return () => svg.removeEventListener("wheel", molette);
+  }, []);
 
   const dessin = useMemo(() => {
     if (!objets.length) return null;
@@ -60,7 +73,12 @@ export default function Vue3D({ objets, selection, problemes }: { objets: Objet[
     };
 
     const batiments = objets.filter((o) => o.type === "batiment").map((o) => ({ o, f: faces(o) }));
-    const vehicules = objets.filter((o) => o.type === "vehicule").map((o) => ({ o, f: faces(o) })).sort((a, b) => a.f.profondeur - b.f.profondeur);
+    // Volumes pleins : véhicules et poteaux (un poteau monte jusqu'au plafond de son bâtiment)
+    const vehicules = objets.filter((o) => o.type === "vehicule" || o.type === "poteau")
+      .map((o) => ({ o, f: faces(o.type === "poteau" ? { ...o, h: batimentDe(o, objets)?.h ?? 14 } : o) }))
+      .sort((a, b) => a.f.profondeur - b.f.profondeur);
+    const interdits = objets.filter((o) => o.type === "interdit").map((o) => ({ o, f: faces(o) }));
+    const plafonds = objets.filter((o) => o.type === "plafond").map((o) => ({ o, f: faces(o) }));
 
     // Cadre de la vue
     const tous: [number, number][] = [];
@@ -70,7 +88,7 @@ export default function Vue3D({ objets, selection, problemes }: { objets: Objet[
     }
     const vx = Math.min(...tous.map((p) => p[0])), vX = Math.max(...tous.map((p) => p[0]));
     const vy = Math.min(...tous.map((p) => p[1])), vY = Math.max(...tous.map((p) => p[1]));
-    return { batiments, vehicules, toit, cadre: { x: vx - 20, y: vy - 20, l: vX - vx + 40, h: vY - vy + 40 }, proj };
+    return { batiments, vehicules, interdits, plafonds, toit, cadre: { x: vx - 20, y: vy - 20, l: vX - vx + 40, h: vY - vy + 40 }, proj };
   }, [objets, rotation]);
 
   if (!dessin) return <p className="p-6">Aucun objet à afficher.</p>;
@@ -87,8 +105,7 @@ export default function Vue3D({ objets, selection, problemes }: { objets: Objet[
         <label className={`${bouton} inline-flex items-center gap-2`}><input type="checkbox" checked={toits} onChange={(e) => setToits(e.target.checked)} /> Toits</label>
         <button type="button" className={bouton} onClick={() => { setZoom(1); setDecal({ x: 0, y: 0 }); }}>Tout voir</button>
       </div>
-      <svg viewBox={vb} className="h-full w-full touch-none cursor-grab bg-[#EFE6D2]"
-        onWheel={(e) => setZoom((z) => Math.min(20, Math.max(0.5, z * (e.deltaY < 0 ? 1.15 : 1 / 1.15))))}
+      <svg ref={svgRef} viewBox={vb} className="h-full w-full touch-none cursor-grab bg-[#EFE6D2]"
         onPointerDown={(e) => { (e.target as Element).setPointerCapture?.(e.pointerId); glisse.current = { x: e.clientX, y: e.clientY, dx: decal.x, dy: decal.y }; }}
         onPointerMove={(e) => {
           const g = glisse.current; if (!g) return;
@@ -103,9 +120,10 @@ export default function Vue3D({ objets, selection, problemes }: { objets: Objet[
             <polygon points={f.arriereX} /><polygon points={f.arriereY} />
           </g>
         ))}
+        {dessin.interdits.map(({ o, f }) => <polygon key={o.id} points={f.sol} fill="#B4432F" fillOpacity={0.35} stroke="#8E2A1E" strokeWidth={0.4} strokeDasharray="2 1" />)}
         {dessin.vehicules.map(({ o, f }) => {
           const pb = problemes.has(o.id), choisi = selection.includes(o.id);
-          const base = pb ? "#B4432F" : "#6A97A3";
+          const base = o.type === "poteau" ? "#3B2A1E" : pb ? "#B4432F" : "#6A97A3";
           return (
             <g key={o.id} stroke={choisi ? "#D9A441" : "#1E140D"} strokeWidth={choisi ? 1 : 0.35}>
               <title>{o.nom}{pb ? ` : ${problemes.get(o.id)!.join(", ")}` : ""}</title>
@@ -115,6 +133,11 @@ export default function Vue3D({ objets, selection, problemes }: { objets: Objet[
             </g>
           );
         })}
+        {dessin.plafonds.map(({ o, f }) => (
+          <g key={o.id} fill="#6A97A3" fillOpacity={0.3} stroke="#2F5C68" strokeWidth={0.4}>
+            <title>{o.nom}</title><polygon points={f.dessus} /><polygon points={f.avantX} fillOpacity={0.12} /><polygon points={f.avantY} fillOpacity={0.12} />
+          </g>
+        ))}
         {dessin.batiments.map(({ o, f }) => (
           <g key={`f${o.id}`} fill="#8E2A1E" fillOpacity={toits ? 0.55 : 0.08} stroke="#2A1D14" strokeWidth={0.4}>
             <polygon points={f.avantX} /><polygon points={f.avantY} />

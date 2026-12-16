@@ -10,7 +10,7 @@ import {
 import Vue3D from "./Vue3D";
 
 export type DemandePlan = { id: string; nom: string; type: string; modele: string; l: number; w: number | null; h: number | null; statut: string };
-type Outil = "choisir" | "batiment" | "vehicule" | "mesure";
+type Outil = "choisir" | "batiment" | "vehicule" | "interdit" | "plafond" | "poteau" | "mesure";
 type Vue = { z: number; px: number; py: number };
 type Pt = { x: number; y: number };
 type Glisse =
@@ -25,6 +25,7 @@ const NOM_PLAN = "principal";
 const uid = () => Math.random().toString(36).slice(2, 10);
 const arrondi = (v: number) => Math.round(v * 1000) / 1000;
 const VEHICULE_DEFAUT = { l: 35, w: 8.5, h: 12 };
+const POTEAU_DEFAUT = 8 / 12;   // 8 po × 8 po
 
 export default function EditeurPlan({ initial, majLe, peutModifier, demandes, tableManquante }: {
   initial: Plan | null; majLe: string | null; peutModifier: boolean; demandes: DemandePlan[]; tableManquante: boolean;
@@ -220,6 +221,9 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       else if (!ctrl && e.key.toLowerCase() === "v") setOutil("choisir");
       else if (!ctrl && e.key.toLowerCase() === "b" && peutModifier) setOutil("batiment");
       else if (!ctrl && e.key.toLowerCase() === "t" && peutModifier) setOutil("vehicule");
+      else if (!ctrl && e.key.toLowerCase() === "z" && peutModifier) setOutil("interdit");
+      else if (!ctrl && e.key.toLowerCase() === "h" && peutModifier) setOutil("plafond");
+      else if (!ctrl && e.key.toLowerCase() === "p" && peutModifier) setOutil("poteau");
       else if (!ctrl && e.key.toLowerCase() === "m") { setOutil("mesure"); setMesure([]); }
       else if (!ctrl && e.key.toLowerCase() === "f") toutVoir();
     };
@@ -228,12 +232,20 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   }, [annuler, refaire, dupliquer, supprimer, deplacer, pivoter, toutVoir, objets, peutModifier]);
 
   // ---------- Souris ----------
-  const surMolette = (e: React.WheelEvent) => {
-    const r = svgRef.current!.getBoundingClientRect();
-    const mx = e.clientX - r.left, my = e.clientY - r.top;
-    const f = e.deltaY < 0 ? 1.15 : 1 / 1.15;
-    setVue((v) => { const z = Math.min(60, Math.max(0.2, v.z * f)); return { z, px: mx - (mx - v.px) * (z / v.z), py: my - (my - v.py) * (z / v.z) }; });
-  };
+  // Molette : écouteur natif non passif, sinon la page défile en même temps que le zoom (effet « en double »)
+  useEffect(() => {
+    const svg = svgRef.current; if (!svg) return;
+    const molette = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = svg.getBoundingClientRect();
+      const mx = e.clientX - r.left, my = e.clientY - r.top;
+      const delta = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;           // lignes -> pixels
+      const f = Math.exp(-Math.max(-120, Math.min(120, delta)) * 0.0018);   // zoom doux, pavé tactile compris
+      setVue((v) => { const z = Math.min(60, Math.max(0.2, v.z * f)); return { z, px: mx - (mx - v.px) * (z / v.z), py: my - (my - v.py) * (z / v.z) }; });
+    };
+    svg.addEventListener("wheel", molette, { passive: false });
+    return () => svg.removeEventListener("wheel", molette);
+  }, [mode]);
   const surAppui = (e: React.PointerEvent) => {
     svgRef.current!.setPointerCapture(e.pointerId);
     const p = versPieds(e);
@@ -243,7 +255,12 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       const q = { x: caler(p.x), y: caler(p.y) };
       setMesure((m) => (m.length >= 2 ? [q] : [...m, q])); return;
     }
-    if ((outil === "batiment" || outil === "vehicule") && peutModifier) {
+    if (outil === "poteau" && peutModifier) {
+      const c = POTEAU_DEFAUT;
+      const o: Objet = { id: uid(), type: "poteau", nom: `Poteau ${objets.filter((x) => x.type === "poteau").length + 1}`, x: arrondi(caler(p.x) - c / 2), y: arrondi(caler(p.y) - c / 2), l: c, w: c, h: 0 };
+      changer((os) => [...os, o]); setSelection([o.id]); return;   // l'outil reste actif pour en poser plusieurs
+    }
+    if ((outil === "batiment" || outil === "vehicule" || outil === "interdit" || outil === "plafond") && peutModifier) {
       const q = { x: caler(p.x), y: caler(p.y) };
       setGlisse({ mode: "dessin", depart: q, fin: q }); return;
     }
@@ -303,22 +320,27 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       setGlisse({ ...glisse, fin: p });
     }
   };
-  const surRelache = () => {
+  const surRelache = (e: React.PointerEvent) => {
     if (glisse?.mode === "dessin") {
-      const { depart: a, fin: b } = glisse;
+      // Position finale prise au relâchement (un glissé rapide peut sauter des mouvements)
+      const p = versPieds(e);
+      const a = glisse.depart, b = { x: caler(p.x), y: caler(p.y) };
       let l = Math.abs(b.x - a.x), w = Math.abs(b.y - a.y);
       let x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
-      const vehicule = outil === "vehicule";
+      const type = outil as "batiment" | "vehicule" | "interdit" | "plafond";
       if (l < 1 || w < 1) { // simple clic : taille par défaut
-        l = vehicule ? VEHICULE_DEFAUT.l : 40; w = vehicule ? VEHICULE_DEFAUT.w : 100; x = a.x; y = a.y;
+        [l, w] = type === "vehicule" ? [VEHICULE_DEFAUT.l, VEHICULE_DEFAUT.w] : type === "batiment" ? [40, 100] : [10, 10];
+        x = a.x; y = a.y;
       }
-      const n = objets.filter((o) => o.type === (vehicule ? "vehicule" : "batiment")).length + 1;
-      const o: Objet = vehicule
-        ? { id: uid(), type: "vehicule", nom: `Véhicule ${n}`, x, y, l, w, h: VEHICULE_DEFAUT.h }
-        : { id: uid(), type: "batiment", nom: `Bâtiment ${n}`, x, y, l, w, h: 14, faite: 20 };
+      const n = objets.filter((o) => o.type === type).length + 1;
+      const o: Objet =
+        type === "vehicule" ? { id: uid(), type, nom: `Véhicule ${n}`, x, y, l, w, h: VEHICULE_DEFAUT.h }
+        : type === "batiment" ? { id: uid(), type, nom: `Bâtiment ${n}`, x, y, l, w, h: 14, faite: 20 }
+        : type === "interdit" ? { id: uid(), type, nom: `Zone interdite ${n}`, x, y, l, w, h: 0 }
+        : { id: uid(), type, nom: `Plafond bas ${n}`, x, y, l, w, h: 10 };
       changer((os) => [...os, o]); setSelection([o.id]); setOutil("choisir");
     } else if (glisse?.mode === "boite") {
-      const { depart: a, fin: b } = glisse;
+      const a = glisse.depart, b = versPieds(e);
       const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
       setSelection(objets.filter((o) => o.x >= x0 && o.y >= y0 && o.x + o.l <= x1 && o.y + o.w <= y1).map((o) => o.id));
     }
@@ -361,6 +383,8 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
 
   const vehicules = objets.filter((o) => o.type === "vehicule");
   const batiments = objets.filter((o) => o.type === "batiment");
+  const zones = objets.filter((o) => o.type === "interdit" || o.type === "plafond");
+  const poteaux = objets.filter((o) => o.type === "poteau");
   const nbProblemes = problemes.size;
 
   return (
@@ -380,6 +404,9 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
           <button type="button" className={bouton(outil === "choisir")} onClick={() => setOutil("choisir")} title="Choisir et déplacer (V)">↖ Choisir</button>
           {peutModifier && <button type="button" className={bouton(outil === "batiment")} onClick={() => setOutil("batiment")} title="Dessiner un bâtiment (B)">▭ Bâtiment</button>}
           {peutModifier && <button type="button" className={bouton(outil === "vehicule")} onClick={() => setOutil("vehicule")} title="Ajouter un véhicule (T)">▬ Véhicule</button>}
+          {peutModifier && <button type="button" className={bouton(outil === "interdit")} onClick={() => setOutil("interdit")} title="Zone où on ne met pas de véhicule (Z)">⊘ Zone interdite</button>}
+          {peutModifier && <button type="button" className={bouton(outil === "plafond")} onClick={() => setOutil("plafond")} title="Zone où le plafond est plus bas (H)">⤓ Plafond bas</button>}
+          {peutModifier && <button type="button" className={bouton(outil === "poteau")} onClick={() => setOutil("poteau")} title="Poser des poteaux, un clic chacun (P)">▪ Poteau</button>}
           <button type="button" className={bouton(outil === "mesure")} onClick={() => { setOutil("mesure"); setMesure([]); }} title="Mesurer (M)">↔ Mesurer</button>
           <span className="mx-1 h-7 w-px bg-encre/30" />
           <button type="button" className={bouton()} onClick={annuler} title="Annuler (Ctrl+Z)">↶</button>
@@ -404,9 +431,16 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
         <div className="mt-2 h-[68vh] min-h-[420px] border-[3px] border-encre bg-white relative overflow-hidden">
           {mode === "3d" ? <Vue3D objets={objets} selection={selection} problemes={problemes} /> : (
             <svg ref={svgRef} className={`h-full w-full touch-none select-none ${curseurOutil}`}
-              onWheel={surMolette} onPointerDown={surAppui} onPointerMove={surMouvement} onPointerUp={surRelache} onPointerLeave={() => setCurseur(null)}
+              onPointerDown={surAppui} onPointerMove={surMouvement} onPointerUp={surRelache} onPointerLeave={() => setCurseur(null)}
               onDoubleClick={(e) => { const id = (e.target as Element).closest("[data-id]")?.getAttribute("data-id"); const o = objets.find((x) => x.id === id); if (o) zoomerSur(o); }}>
               <defs>
+                {/* Hachures : tailles en pieds (utilisées dans le groupe mis à l'échelle), donc divisées par le zoom */}
+                <pattern id="hachures-interdit" width={10 / z} height={10 / z} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                  <rect width={10 / z} height={10 / z} fill="#F4D9D2" fillOpacity={0.7} /><line x1={0} y1={0} x2={0} y2={10 / z} stroke="#B4432F" strokeWidth={3 / z} />
+                </pattern>
+                <pattern id="hachures-plafond" width={10 / z} height={10 / z} patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
+                  <rect width={10 / z} height={10 / z} fill="#D6E6EA" fillOpacity={0.7} /><line x1={0} y1={0} x2={0} y2={10 / z} stroke="#6A97A3" strokeWidth={2 / z} />
+                </pattern>
                 <pattern id="grille" width={grille * z} height={grille * z} patternUnits="userSpaceOnUse" x={vue.px} y={vue.py}>
                   <path d={`M ${grille * z} 0 L 0 0 0 ${grille * z}`} fill="none" stroke="#E8E1D2" strokeWidth={1} />
                 </pattern>
@@ -419,6 +453,27 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
                     <g key={o.id} data-id={o.id}>
                       <rect x={o.x} y={o.y} width={o.l} height={o.w} fill={o.nom === "Aréna" ? "#E4DFD4" : "#F3EAD8"} stroke={choisi ? "#8E2A1E" : "#2A1D14"} strokeWidth={t(choisi ? 3 : 2)} />
                       {o.faite != null && <line x1={o.l >= o.w ? o.x : o.x + o.l / 2} y1={o.l >= o.w ? o.y + o.w / 2 : o.y} x2={o.l >= o.w ? o.x + o.l : o.x + o.l / 2} y2={o.l >= o.w ? o.y + o.w / 2 : o.y + o.w} stroke="#C9BBA0" strokeWidth={t(1)} strokeDasharray={`${t(6)} ${t(4)}`} pointerEvents="none" />}
+                    </g>
+                  );
+                })}
+                {zones.map((o) => {
+                  const choisi = selection.includes(o.id), interdit = o.type === "interdit";
+                  return (
+                    <g key={o.id} data-id={o.id} className="cursor-move">
+                      <title>{o.nom}{interdit ? " : aucun véhicule ici" : ` : hauteur libre ${piedsPouces(o.h)}`}</title>
+                      <rect x={o.x} y={o.y} width={o.l} height={o.w} fill={interdit ? "url(#hachures-interdit)" : "url(#hachures-plafond)"}
+                        stroke={choisi ? "#8E2A1E" : interdit ? "#B4432F" : "#2F5C68"} strokeWidth={t(choisi ? 2.5 : 1.5)} strokeDasharray={`${t(6)} ${t(3)}`} />
+                      {o.w * z > 14 && <text x={o.x + t(4)} y={o.y + t(13)} fontSize={t(11)} fontWeight={700} fill={interdit ? "#8E2A1E" : "#2F5C68"} pointerEvents="none">{interdit ? "⊘ interdit" : `⤓ ${piedsPouces(o.h)}`}</text>}
+                    </g>
+                  );
+                })}
+                {poteaux.map((o) => {
+                  const choisi = selection.includes(o.id);
+                  const m = Math.max(0, t(6) - o.l) / 2;   // reste visible et cliquable de loin
+                  return (
+                    <g key={o.id} data-id={o.id} className="cursor-move">
+                      <title>{o.nom} · {piedsPouces(o.l)} × {piedsPouces(o.w)}</title>
+                      <rect x={o.x - m} y={o.y - m} width={o.l + 2 * m} height={o.w + 2 * m} fill="#1E140D" stroke={choisi ? "#D9A441" : "none"} strokeWidth={t(2)} />
                     </g>
                   );
                 })}
@@ -480,7 +535,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
             <li><b>Flèches</b> : 1 pi · <b>Maj + flèches</b> : 10 pi · <b>Alt + flèches</b> : 1 po</li>
             <li><b>R</b> : pivoter 90° · <b>Ctrl+D</b> : dupliquer · <b>Suppr</b> : effacer</li>
             <li><b>Ctrl+Z / Ctrl+Y</b> : annuler / refaire · <b>Échap</b> : désélectionner</li>
-            <li><b>V</b> choisir · <b>B</b> bâtiment · <b>T</b> véhicule · <b>M</b> mesurer</li>
+            <li><b>V</b> choisir · <b>B</b> bâtiment · <b>T</b> véhicule · <b>Z</b> zone interdite · <b>H</b> plafond bas · <b>P</b> poteau · <b>M</b> mesurer</li>
             <li>Bâtiment ou véhicule : <b>cliquer-glisser</b> pour dessiner, ou <b>un clic</b> pour la taille par défaut</li>
           </ul>
         </details>
@@ -491,7 +546,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
         <section className="border-[3px] border-encre bg-[#FBF6EC] p-3">
           <h2 className="font-etiquette font-extrabold text-[18px] mb-2">Propriétés</h2>
           {!choisis.length && <p className="text-[14px] text-gris-brun">Cliquez un bâtiment ou un véhicule. Les mesures se tapent comme « 35 », « 35.5 » ou « 35’6 ».</p>}
-          {seul && <Proprietes o={seul} modifiable={peutModifier} majObjet={majObjet} problemes={problemes.get(seul.id)} />}
+          {seul && <Proprietes o={seul} modifiable={peutModifier} majObjet={majObjet} problemes={problemes.get(seul.id)} ajouter={(nv) => { changer((os) => [...os, ...nv]); setSelection([seul.id, ...nv.map((x) => x.id)]); }} />}
           {choisis.length > 1 && (
             <div className="grid gap-2 text-[14px]">
               <p><b>{choisis.length}</b> objets choisis.</p>
@@ -556,7 +611,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
 }
 
 /** Champs des propriétés d'un objet : chaque mesure se tape au clavier (Entrée ou quitter le champ pour appliquer). */
-function Proprietes({ o, modifiable, majObjet, problemes }: { o: Objet; modifiable: boolean; majObjet: (id: string, c: Partial<Objet>) => void; problemes?: string[] }) {
+function Proprietes({ o, modifiable, majObjet, problemes, ajouter }: { o: Objet; modifiable: boolean; majObjet: (id: string, c: Partial<Objet>) => void; problemes?: string[]; ajouter: (os: Objet[]) => void }) {
   const champ = "w-full min-h-[36px] border-2 border-encre bg-white px-2 text-[15px]";
   const etiq = "block font-etiquette font-bold uppercase text-[12px] text-gris-brun";
   return (
@@ -571,9 +626,12 @@ function Proprietes({ o, modifiable, majObjet, problemes }: { o: Objet; modifiab
         <Mesure key={`${o.id}-3389-${o.y}`} etiquette="Y (nord → sud)" valeur={o.y} modifiable={modifiable} surChange={(v) => v != null && majObjet(o.id, { y: v })} />
         <Mesure key={`${o.id}-8266-${o.l}`} etiquette="Longueur" valeur={o.l} min={0.5} modifiable={modifiable} surChange={(v) => v != null && majObjet(o.id, { l: v })} />
         <Mesure key={`${o.id}-212-${o.w}`} etiquette="Largeur" valeur={o.w} min={0.5} modifiable={modifiable} surChange={(v) => v != null && majObjet(o.id, { w: v })} />
-        <Mesure key={`${o.id}-5002-${o.h}`} etiquette={o.type === "batiment" ? "Hauteur libre" : "Hauteur"} valeur={o.h} min={0.5} modifiable={modifiable} surChange={(v) => v != null && majObjet(o.id, { h: v })} />
+        {(o.type === "batiment" || o.type === "vehicule" || o.type === "plafond") && <Mesure key={`${o.id}-5002-${o.h}`} etiquette={o.type === "vehicule" ? "Hauteur" : "Hauteur libre"} valeur={o.h} min={0.5} modifiable={modifiable} surChange={(v) => v != null && majObjet(o.id, { h: v })} />}
         {o.type === "batiment" && <Mesure key={`${o.id}-9340-${o.faite ?? null}`} etiquette="Faîte (vide = plat)" valeur={o.faite ?? null} min={0} modifiable={modifiable} vide surChange={(v) => majObjet(o.id, { faite: v })} />}
       </div>
+      {o.type === "interdit" && <p className="text-[13px] text-gris-brun">Aucun véhicule ne peut être placé ici (allée, porte, panneau électrique…).</p>}
+      {o.type === "plafond" && <p className="text-[13px] text-gris-brun">Seuls les véhicules plus bas que cette hauteur (moins ½ po) peuvent aller dessous.</p>}
+      {o.type === "poteau" && modifiable && <Repeter o={o} ajouter={ajouter} />}
       {o.note && <p className="text-[13px] text-gris-brun">{o.note}</p>}
       {problemes?.length ? <ul className="border-l-4 border-rouge bg-[#F7E3DE] px-2 py-1 text-[13px]">{problemes.map((p) => <li key={p}>⚠ {p}</li>)}</ul> : o.type === "vehicule" ? <p className="text-[13px] text-olive-fonce">✓ Dégagements respectés</p> : null}
     </div>
@@ -597,5 +655,38 @@ function Mesure({ etiquette, valeur, surChange, modifiable, min, vide }: { etiqu
         onKeyDown={(e) => { if (e.key === "Enter") appliquer(); if (e.key === "Escape") setTexte(valeur == null ? "" : piedsPouces(valeur)); }}
         aria-invalid={erreur} className={`w-full min-h-[36px] border-2 bg-white px-2 text-[15px] ${erreur ? "border-rouge" : "border-encre"}`} />
     </label>
+  );
+}
+
+/** Répète un poteau à intervalle régulier (une rangée de poteaux en un clic). */
+function Repeter({ o, ajouter }: { o: Objet; ajouter: (os: Objet[]) => void }) {
+  const [n, setN] = useState("3");
+  const [pas, setPas] = useState("20");
+  const [sens, setSens] = useState<"est" | "sud">("est");
+  const champ = "w-full min-h-[36px] border-2 border-encre bg-white px-2 text-[15px]";
+  const etiq = "block font-etiquette font-bold uppercase text-[12px] text-gris-brun";
+  const faire = () => {
+    const nb = Math.min(50, Math.max(1, Math.floor(Number(n) || 0)));
+    const d = lirePieds(pas);
+    if (!d || d <= 0) return;
+    const base = o.nom.replace(/\s*\d+$/, "");
+    ajouter(Array.from({ length: nb }, (_, i) => ({
+      ...o, id: Math.random().toString(36).slice(2, 10), nom: `${base} ${i + 2}`,
+      x: Math.round((o.x + (sens === "est" ? d * (i + 1) : 0)) * 1000) / 1000,
+      y: Math.round((o.y + (sens === "sud" ? d * (i + 1) : 0)) * 1000) / 1000,
+    })));
+  };
+  return (
+    <fieldset className="border-2 border-encre/30 p-2">
+      <legend className="px-1 font-etiquette font-bold text-[14px]">Répéter ce poteau</legend>
+      <div className="grid grid-cols-3 gap-2">
+        <label><span className={etiq}>Copies</span><input value={n} onChange={(e) => setN(e.target.value)} inputMode="numeric" className={champ} /></label>
+        <label><span className={etiq}>Aux (pi)</span><input value={pas} onChange={(e) => setPas(e.target.value)} className={champ} /></label>
+        <label><span className={etiq}>Vers</span>
+          <select value={sens} onChange={(e) => setSens(e.target.value as "est" | "sud")} className={champ}><option value="est">l’est</option><option value="sud">le sud</option></select>
+        </label>
+      </div>
+      <button type="button" onClick={faire} className="mt-2 w-full min-h-[36px] border-2 border-encre bg-white font-etiquette font-bold text-[14px] hover:bg-kraft">Créer les copies</button>
+    </fieldset>
   );
 }
