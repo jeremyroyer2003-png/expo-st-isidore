@@ -1,0 +1,601 @@
+"use client";
+// Éditeur du plan de remisage, façon logiciel de dessin : outils, cotes, aimantation, annuler/refaire,
+// propriétés tapées au clavier, vérification des dégagements, vue 3D, export DXF.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { enregistrerPlan } from "@/actions/admin/plan";
+import {
+  batimentDe, DEGAGEMENT, lirePieds, PLAN_DEPART, piedsPouces, premierePlace, verifier, versDxf,
+  type Objet, type Plan,
+} from "@/lib/plan-remisage";
+import Vue3D from "./Vue3D";
+
+export type DemandePlan = { id: string; nom: string; type: string; modele: string; l: number; w: number | null; h: number | null; statut: string };
+type Outil = "choisir" | "batiment" | "vehicule" | "mesure";
+type Vue = { z: number; px: number; py: number };
+type Pt = { x: number; y: number };
+type Glisse =
+  | { mode: "pan"; depart: Pt; vue: Vue }
+  | { mode: "deplacer"; depart: Pt; origines: Map<string, Pt>; bouge: boolean }
+  | { mode: "poignee"; id: string; coin: number; origine: Objet }
+  | { mode: "dessin"; depart: Pt; fin: Pt }
+  | { mode: "boite"; depart: Pt; fin: Pt };
+
+const CLE_BROUILLON = "plan-remisage-brouillon";
+const NOM_PLAN = "principal";
+const uid = () => Math.random().toString(36).slice(2, 10);
+const arrondi = (v: number) => Math.round(v * 1000) / 1000;
+const VEHICULE_DEFAUT = { l: 35, w: 8.5, h: 12 };
+
+export default function EditeurPlan({ initial, majLe, peutModifier, demandes, tableManquante }: {
+  initial: Plan | null; majLe: string | null; peutModifier: boolean; demandes: DemandePlan[]; tableManquante: boolean;
+}) {
+  const [objets, setObjets] = useState<Objet[]>(() => (initial ?? PLAN_DEPART).objets);
+  const passe = useRef<Objet[][]>([]);
+  const futur = useRef<Objet[][]>([]);
+  const [selection, setSelection] = useState<string[]>([]);
+  const [outil, setOutil] = useState<Outil>("choisir");
+  const [mode, setMode] = useState<"2d" | "3d">("2d");
+  const [aimant, setAimant] = useState(0.5);
+  const [aimantObjets, setAimantObjets] = useState(true);
+  const [vue, setVue] = useState<Vue>({ z: 1.4, px: 40, py: 40 });
+  const [curseur, setCurseur] = useState<Pt | null>(null);
+  const [mesure, setMesure] = useState<Pt[]>([]);
+  const [glisse, setGlisse] = useState<Glisse | null>(null);
+  const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
+  const [modifie, setModifie] = useState(false);
+  const [brouillon, setBrouillon] = useState<Plan | null>(null);
+  const [envoi, setEnvoi] = useState(false);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const fichierRef = useRef<HTMLInputElement>(null);
+
+  // ---------- Historique ----------
+  const changer = useCallback((suivant: Objet[] | ((o: Objet[]) => Objet[]), memoriser = true) => {
+    setObjets((avant) => {
+      const apres = typeof suivant === "function" ? suivant(avant) : suivant;
+      if (memoriser) { passe.current.push(avant); if (passe.current.length > 200) passe.current.shift(); futur.current = []; }
+      return apres;
+    });
+    setModifie(true);
+  }, []);
+  const annuler = useCallback(() => {
+    const p = passe.current.pop(); if (!p) return;
+    setObjets((a) => { futur.current.push(a); return p; }); setModifie(true);
+  }, []);
+  const refaire = useCallback(() => {
+    const f = futur.current.pop(); if (!f) return;
+    setObjets((a) => { passe.current.push(a); return f; }); setModifie(true);
+  }, []);
+
+  // ---------- Brouillon local ----------
+  useEffect(() => {
+    try {
+      const b = localStorage.getItem(CLE_BROUILLON);
+      if (!b) return;
+      const p = JSON.parse(b) as Plan & { enregistreLe?: string };
+      // Lecture du navigateur au montage seulement
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      if (JSON.stringify(p.objets) !== JSON.stringify((initial ?? PLAN_DEPART).objets)) setBrouillon(p);
+    } catch { /* brouillon illisible : on l'ignore */ }
+  }, [initial]);
+  useEffect(() => {
+    if (!modifie) return;
+    const t = setTimeout(() => localStorage.setItem(CLE_BROUILLON, JSON.stringify({ version: 1, objets, enregistreLe: new Date().toISOString() })), 400);
+    return () => clearTimeout(t);
+  }, [objets, modifie]);
+
+  const problemes = useMemo(() => verifier(objets), [objets]);
+  const choisis = objets.filter((o) => selection.includes(o.id));
+  const seul = choisis.length === 1 ? choisis[0] : null;
+
+  // ---------- Conversions écran <-> pieds ----------
+  const versPieds = useCallback((e: { clientX: number; clientY: number }): Pt => {
+    const r = svgRef.current!.getBoundingClientRect();
+    return { x: (e.clientX - r.left - vue.px) / vue.z, y: (e.clientY - r.top - vue.py) / vue.z };
+  }, [vue]);
+  const caler = useCallback((v: number) => (aimant ? Math.round(v / aimant) * aimant : v), [aimant]);
+
+  // Aimantation aux bords des autres objets (véhicules : 3 po entre eux, 1,5 po des murs)
+  const aimanter = useCallback((o: Objet, autres: Objet[]): Pt => {
+    let { x, y } = o;
+    if (!aimantObjets) return { x, y };
+    const tol = 8 / vue.z;
+    let meilleurX = tol, meilleurY = tol;
+    for (const a of autres) {
+      const ecart = o.type === "vehicule" && a.type === "vehicule" ? 2 * DEGAGEMENT : 0;
+      const interieur = o.type === "vehicule" && a.type === "batiment" ? DEGAGEMENT : null;
+      const candX = interieur != null
+        ? [a.x + interieur, a.x + a.l - interieur - o.l]
+        : [a.x, a.x + a.l - o.l, a.x + a.l + ecart, a.x - o.l - ecart];
+      const candY = interieur != null
+        ? [a.y + interieur, a.y + a.w - interieur - o.w]
+        : [a.y, a.y + a.w - o.w, a.y + a.w + ecart, a.y - o.w - ecart];
+      for (const c of candX) if (Math.abs(c - o.x) < meilleurX) { meilleurX = Math.abs(c - o.x); x = c; }
+      for (const c of candY) if (Math.abs(c - o.y) < meilleurY) { meilleurY = Math.abs(c - o.y); y = c; }
+    }
+    return { x, y };
+  }, [aimantObjets, vue.z]);
+
+  // ---------- Actions ----------
+  const supprimer = useCallback(() => {
+    if (!peutModifier || !selection.length) return;
+    changer((os) => os.filter((o) => !selection.includes(o.id))); setSelection([]);
+  }, [changer, peutModifier, selection]);
+  const dupliquer = useCallback(() => {
+    if (!peutModifier || !choisis.length) return;
+    const copies = choisis.map((o) => ({ ...o, id: uid(), nom: `${o.nom} (copie)`, x: o.x + (o.type === "vehicule" ? 0 : 10), y: o.y + (o.type === "vehicule" ? o.w + 2 * DEGAGEMENT : 10), demandeId: undefined }));
+    changer((os) => [...os, ...copies]); setSelection(copies.map((c) => c.id));
+  }, [changer, choisis, peutModifier]);
+  const pivoter = useCallback(() => {
+    if (!peutModifier || !choisis.length) return;
+    changer((os) => os.map((o) => selection.includes(o.id) ? { ...o, x: arrondi(o.x + o.l / 2 - o.w / 2), y: arrondi(o.y + o.w / 2 - o.l / 2), l: o.w, w: o.l } : o));
+  }, [changer, choisis.length, peutModifier, selection]);
+  const deplacer = useCallback((dx: number, dy: number) => {
+    if (!peutModifier || !selection.length) return;
+    changer((os) => os.map((o) => selection.includes(o.id) ? { ...o, x: arrondi(o.x + dx), y: arrondi(o.y + dy) } : o));
+  }, [changer, peutModifier, selection]);
+  const majObjet = (id: string, champs: Partial<Objet>) => changer((os) => os.map((o) => o.id === id ? { ...o, ...champs } : o));
+  const aligner = (cote: "gauche" | "haut") => changer((os) => {
+    const ref = cote === "gauche" ? Math.min(...choisis.map((o) => o.x)) : Math.min(...choisis.map((o) => o.y));
+    return os.map((o) => selection.includes(o.id) ? (cote === "gauche" ? { ...o, x: ref } : { ...o, y: ref }) : o);
+  });
+
+  const toutVoir = useCallback(() => {
+    const r = svgRef.current?.getBoundingClientRect(); if (!r || !objets.length) return;
+    const minX = Math.min(...objets.map((o) => o.x)), maxX = Math.max(...objets.map((o) => o.x + o.l));
+    const minY = Math.min(...objets.map((o) => o.y)), maxY = Math.max(...objets.map((o) => o.y + o.w));
+    const z = Math.min((r.width - 80) / (maxX - minX || 1), (r.height - 80) / (maxY - minY || 1));
+    setVue({ z, px: 40 - minX * z + (r.width - 80 - (maxX - minX) * z) / 2, py: 40 - minY * z });
+  }, [objets]);
+  const zoomerSur = (o: Objet) => {
+    const r = svgRef.current?.getBoundingClientRect(); if (!r) return;
+    const z = Math.min((r.width - 120) / o.l, (r.height - 120) / o.w);
+    setVue({ z, px: r.width / 2 - (o.x + o.l / 2) * z, py: r.height / 2 - (o.y + o.w / 2) * z });
+  };
+  useEffect(() => { toutVoir(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Placer une demande de remisage : première place libre (bâtiment choisi, sinon le premier qui a de la place)
+  const placerDemandes = (liste: DemandePlan[]) => {
+    if (!peutModifier) return;
+    let os = [...objets];
+    // Granges d'abord, le palais en dernier, jamais l'aréna
+    const batiments = seul?.type === "batiment" ? [seul] : os.filter((o) => o.type === "batiment" && o.nom !== "Aréna")
+      .sort((a, b) => Number(a.nom.startsWith("Palais")) - Number(b.nom.startsWith("Palais")));
+    const rates: string[] = [];
+    const nouveaux: string[] = [];
+    for (const d of [...liste].sort((a, b) => b.l - a.l)) {        // les plus longs d'abord
+      const v: Objet = { id: uid(), type: "vehicule", nom: `${d.nom} · ${d.type}`, x: 0, y: 0, l: d.l, w: d.w ?? VEHICULE_DEFAUT.w, h: d.h ?? VEHICULE_DEFAUT.h, demandeId: d.id, note: d.modele };
+      const place = batiments.map((b) => premierePlace(v, b, os)).find(Boolean);
+      if (place) Object.assign(v, place);
+      else {
+        rates.push(d.nom);
+        const maxX = Math.max(...os.map((o) => o.x + o.l));
+        Object.assign(v, { x: maxX + 30, y: os.filter((o) => o.type === "vehicule" && o.x > maxX - 1).length * 12 });
+      }
+      os = [...os, v]; nouveaux.push(v.id);
+    }
+    changer(os); setSelection(nouveaux);
+    setMessage(rates.length ? { ok: false, texte: `Pas de place trouvée pour : ${rates.join(", ")}. Ils sont mis à droite du plan.` } : { ok: true, texte: `${liste.length} véhicule(s) placé(s).` });
+  };
+  const demandesLibres = demandes.filter((d) => !objets.some((o) => o.demandeId === d.id));
+
+  // ---------- Enregistrer / exporter ----------
+  const enregistrer = async () => {
+    setEnvoi(true);
+    const r = await enregistrerPlan(NOM_PLAN, JSON.stringify({ version: 1, objets }));
+    setEnvoi(false);
+    setMessage(r.ok ? { ok: true, texte: r.message ?? "Enregistré." } : { ok: false, texte: r.erreur });
+    if (r.ok) { setModifie(false); localStorage.removeItem(CLE_BROUILLON); }
+  };
+  const telecharger = (nom: string, contenu: string, type: string) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([contenu], { type })); a.download = nom; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  const importer = async (f: File) => {
+    try {
+      const p = JSON.parse(await f.text()) as Plan;
+      if (p.version !== 1 || !Array.isArray(p.objets)) throw new Error();
+      changer(p.objets); setSelection([]); setMessage({ ok: true, texte: "Plan importé. Cliquez Enregistrer pour le partager." });
+    } catch { setMessage({ ok: false, texte: "Ce fichier n'est pas un plan valide." }); }
+  };
+
+  // ---------- Clavier ----------
+  useEffect(() => {
+    const touche = (e: KeyboardEvent) => {
+      const cible = e.target as HTMLElement;
+      if (cible.closest("input, textarea, select")) return;
+      const ctrl = e.ctrlKey || e.metaKey;
+      const pas = e.shiftKey ? 10 : e.altKey ? 1 / 12 : 1;
+      if (ctrl && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) refaire(); else annuler(); }
+      else if (ctrl && e.key.toLowerCase() === "y") { e.preventDefault(); refaire(); }
+      else if (ctrl && e.key.toLowerCase() === "d") { e.preventDefault(); dupliquer(); }
+      else if (ctrl && e.key.toLowerCase() === "a") { e.preventDefault(); setSelection(objets.map((o) => o.id)); }
+      else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); supprimer(); }
+      else if (e.key === "Escape") { setSelection([]); setOutil("choisir"); setMesure([]); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); deplacer(-pas, 0); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); deplacer(pas, 0); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); deplacer(0, -pas); }
+      else if (e.key === "ArrowDown") { e.preventDefault(); deplacer(0, pas); }
+      else if (!ctrl && e.key.toLowerCase() === "r") pivoter();
+      else if (!ctrl && e.key.toLowerCase() === "v") setOutil("choisir");
+      else if (!ctrl && e.key.toLowerCase() === "b" && peutModifier) setOutil("batiment");
+      else if (!ctrl && e.key.toLowerCase() === "t" && peutModifier) setOutil("vehicule");
+      else if (!ctrl && e.key.toLowerCase() === "m") { setOutil("mesure"); setMesure([]); }
+      else if (!ctrl && e.key.toLowerCase() === "f") toutVoir();
+    };
+    window.addEventListener("keydown", touche);
+    return () => window.removeEventListener("keydown", touche);
+  }, [annuler, refaire, dupliquer, supprimer, deplacer, pivoter, toutVoir, objets, peutModifier]);
+
+  // ---------- Souris ----------
+  const surMolette = (e: React.WheelEvent) => {
+    const r = svgRef.current!.getBoundingClientRect();
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    const f = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    setVue((v) => { const z = Math.min(60, Math.max(0.2, v.z * f)); return { z, px: mx - (mx - v.px) * (z / v.z), py: my - (my - v.py) * (z / v.z) }; });
+  };
+  const surAppui = (e: React.PointerEvent) => {
+    svgRef.current!.setPointerCapture(e.pointerId);
+    const p = versPieds(e);
+    const el = (e.target as Element).closest("[data-id], [data-poignee]");
+    if (e.button === 1 || (e.button === 0 && e.altKey)) { setGlisse({ mode: "pan", depart: { x: e.clientX, y: e.clientY }, vue }); return; }
+    if (outil === "mesure") {
+      const q = { x: caler(p.x), y: caler(p.y) };
+      setMesure((m) => (m.length >= 2 ? [q] : [...m, q])); return;
+    }
+    if ((outil === "batiment" || outil === "vehicule") && peutModifier) {
+      const q = { x: caler(p.x), y: caler(p.y) };
+      setGlisse({ mode: "dessin", depart: q, fin: q }); return;
+    }
+    const poignee = el?.getAttribute("data-poignee");
+    if (poignee && seul && peutModifier) {
+      passe.current.push(objets); futur.current = [];
+      setGlisse({ mode: "poignee", id: seul.id, coin: Number(poignee), origine: seul }); return;
+    }
+    const id = el?.getAttribute("data-id");
+    if (id) {
+      let sel = selection;
+      if (e.shiftKey) sel = selection.includes(id) ? selection.filter((s) => s !== id) : [...selection, id];
+      else if (!selection.includes(id)) sel = [id];
+      setSelection(sel);
+      if (peutModifier && !e.shiftKey) {
+        const origines = new Map(objets.filter((o) => sel.includes(o.id)).map((o) => [o.id, { x: o.x, y: o.y }]));
+        setGlisse({ mode: "deplacer", depart: p, origines, bouge: false });
+      }
+      return;
+    }
+    if (e.shiftKey) { setGlisse({ mode: "boite", depart: p, fin: p }); return; }
+    setSelection([]);
+    setGlisse({ mode: "pan", depart: { x: e.clientX, y: e.clientY }, vue });
+  };
+  const surMouvement = (e: React.PointerEvent) => {
+    const p = versPieds(e);
+    setCurseur(p);
+    if (!glisse) return;
+    if (glisse.mode === "pan") {
+      setVue({ ...glisse.vue, px: glisse.vue.px + e.clientX - glisse.depart.x, py: glisse.vue.py + e.clientY - glisse.depart.y });
+    } else if (glisse.mode === "deplacer") {
+      const dx = p.x - glisse.depart.x, dy = p.y - glisse.depart.y;
+      if (!glisse.bouge && Math.hypot(dx, dy) * vue.z < 3) return;
+      if (!glisse.bouge) { passe.current.push(objets); futur.current = []; setGlisse({ ...glisse, bouge: true }); }
+      // L'objet sous la souris sert de référence pour l'aimantation
+      const [refId, ref] = [...glisse.origines.entries()][0];
+      const refObj = objets.find((o) => o.id === refId)!;
+      let nx = caler(ref.x + dx), ny = caler(ref.y + dy);
+      if (glisse.origines.size === 1) {
+        const a = aimanter({ ...refObj, x: nx, y: ny }, objets.filter((o) => o.id !== refId));
+        nx = a.x; ny = a.y;
+      }
+      const ddx = nx - ref.x, ddy = ny - ref.y;
+      setObjets((os) => os.map((o) => { const or = glisse.origines.get(o.id); return or ? { ...o, x: arrondi(or.x + ddx), y: arrondi(or.y + ddy) } : o; }));
+      setModifie(true);
+    } else if (glisse.mode === "poignee") {
+      const o = glisse.origine; const q = { x: caler(p.x), y: caler(p.y) };
+      const x0 = glisse.coin === 0 || glisse.coin === 3 ? q.x : o.x;
+      const x1 = glisse.coin === 1 || glisse.coin === 2 ? q.x : o.x + o.l;
+      const y0 = glisse.coin === 0 || glisse.coin === 1 ? q.y : o.y;
+      const y1 = glisse.coin === 2 || glisse.coin === 3 ? q.y : o.y + o.w;
+      setObjets((os) => os.map((x) => x.id === o.id ? { ...x, x: arrondi(Math.min(x0, x1)), y: arrondi(Math.min(y0, y1)), l: arrondi(Math.max(0.5, Math.abs(x1 - x0))), w: arrondi(Math.max(0.5, Math.abs(y1 - y0))) } : x));
+      setModifie(true);
+    } else if (glisse.mode === "dessin") {
+      setGlisse({ ...glisse, fin: { x: caler(p.x), y: caler(p.y) } });
+    } else if (glisse.mode === "boite") {
+      setGlisse({ ...glisse, fin: p });
+    }
+  };
+  const surRelache = () => {
+    if (glisse?.mode === "dessin") {
+      const { depart: a, fin: b } = glisse;
+      let l = Math.abs(b.x - a.x), w = Math.abs(b.y - a.y);
+      let x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+      const vehicule = outil === "vehicule";
+      if (l < 1 || w < 1) { // simple clic : taille par défaut
+        l = vehicule ? VEHICULE_DEFAUT.l : 40; w = vehicule ? VEHICULE_DEFAUT.w : 100; x = a.x; y = a.y;
+      }
+      const n = objets.filter((o) => o.type === (vehicule ? "vehicule" : "batiment")).length + 1;
+      const o: Objet = vehicule
+        ? { id: uid(), type: "vehicule", nom: `Véhicule ${n}`, x, y, l, w, h: VEHICULE_DEFAUT.h }
+        : { id: uid(), type: "batiment", nom: `Bâtiment ${n}`, x, y, l, w, h: 14, faite: 20 };
+      changer((os) => [...os, o]); setSelection([o.id]); setOutil("choisir");
+    } else if (glisse?.mode === "boite") {
+      const { depart: a, fin: b } = glisse;
+      const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
+      setSelection(objets.filter((o) => o.x >= x0 && o.y >= y0 && o.x + o.l <= x1 && o.y + o.w <= y1).map((o) => o.id));
+    }
+    setGlisse(null);
+  };
+
+  // ---------- Rendu 2D ----------
+  const z = vue.z;
+  const t = (px: number) => px / z;   // taille écran -> pieds
+  const grille = z > 6 ? 1 : z > 1.2 ? 10 : 50;
+  const curseurOutil = outil === "choisir" ? (glisse?.mode === "pan" ? "cursor-grabbing" : "cursor-default") : "cursor-crosshair";
+  const bouton = (actif = false) => `min-h-[36px] px-2.5 border-2 border-encre font-etiquette font-bold text-[14px] ${actif ? "bg-encre text-creme" : "bg-white hover:bg-kraft"} disabled:opacity-40`;
+
+  const cotes = (o: Objet) => {
+    const d = t(16);
+    const fs = t(12);
+    const lignes = [
+      <g key="l"><line x1={o.x} y1={o.y - d} x2={o.x + o.l} y2={o.y - d} /><line x1={o.x} y1={o.y - d - t(4)} x2={o.x} y2={o.y - d + t(4)} /><line x1={o.x + o.l} y1={o.y - d - t(4)} x2={o.x + o.l} y2={o.y - d + t(4)} />
+        <text x={o.x + o.l / 2} y={o.y - d - t(4)} fontSize={fs} textAnchor="middle" stroke="none">{piedsPouces(o.l)}</text></g>,
+      <g key="w"><line x1={o.x - d} y1={o.y} x2={o.x - d} y2={o.y + o.w} /><line x1={o.x - d - t(4)} y1={o.y} x2={o.x - d + t(4)} y2={o.y} /><line x1={o.x - d - t(4)} y1={o.y + o.w} x2={o.x - d + t(4)} y2={o.y + o.w} />
+        <text x={o.x - d - t(5)} y={o.y + o.w / 2} fontSize={fs} textAnchor="end" dominantBaseline="middle" stroke="none">{piedsPouces(o.w)}</text></g>,
+    ];
+    if (o.type === "vehicule") {
+      const b = batimentDe(o, objets);
+      if (b) {
+        const dist = [
+          { v: o.x - b.x, x1: b.x, y1: o.y + o.w / 2, x2: o.x, y2: o.y + o.w / 2 },
+          { v: b.x + b.l - o.x - o.l, x1: o.x + o.l, y1: o.y + o.w / 2, x2: b.x + b.l, y2: o.y + o.w / 2 },
+          { v: o.y - b.y, x1: o.x + o.l / 2, y1: b.y, x2: o.x + o.l / 2, y2: o.y },
+          { v: b.y + b.w - o.y - o.w, x1: o.x + o.l / 2, y1: o.y + o.w, x2: o.x + o.l / 2, y2: b.y + b.w },
+        ];
+        dist.forEach((q, i) => lignes.push(
+          <g key={`d${i}`} stroke="#C8622A" strokeDasharray={`${t(3)} ${t(3)}`}><line x1={q.x1} y1={q.y1} x2={q.x2} y2={q.y2} />
+            <text x={(q.x1 + q.x2) / 2 + t(3)} y={(q.y1 + q.y2) / 2 - t(3)} fontSize={fs} fill="#C8622A" stroke="none">{piedsPouces(q.v)}</text></g>,
+        ));
+      }
+    }
+    return <g stroke="#8E2A1E" strokeWidth={t(1)} fill="#8E2A1E" pointerEvents="none">{lignes}</g>;
+  };
+
+  const vehicules = objets.filter((o) => o.type === "vehicule");
+  const batiments = objets.filter((o) => o.type === "batiment");
+  const nbProblemes = problemes.size;
+
+  return (
+    <div className="grid gap-4 xl:grid-cols-[1fr_320px]">
+      <div className="min-w-0">
+        {tableManquante && <p className="mb-3 border-2 border-encre bg-moutarde px-3 py-2 text-[14px]">La table du plan n’existe pas encore dans Supabase (migration 0011). Le plan est gardé dans ce navigateur seulement.</p>}
+        {brouillon && (
+          <p className="mb-3 flex flex-wrap items-center gap-3 border-2 border-encre bg-[#FFF3D1] px-3 py-2 text-[14px]">
+            Un brouillon non enregistré existe dans ce navigateur.
+            <button type="button" className={bouton()} onClick={() => { changer(brouillon.objets); setBrouillon(null); }}>Reprendre le brouillon</button>
+            <button type="button" className={bouton()} onClick={() => { localStorage.removeItem(CLE_BROUILLON); setBrouillon(null); }}>L’ignorer</button>
+          </p>
+        )}
+
+        {/* Barre d'outils */}
+        <div className="flex flex-wrap items-center gap-1.5 border-[3px] border-encre bg-[#FBF6EC] p-2">
+          <button type="button" className={bouton(outil === "choisir")} onClick={() => setOutil("choisir")} title="Choisir et déplacer (V)">↖ Choisir</button>
+          {peutModifier && <button type="button" className={bouton(outil === "batiment")} onClick={() => setOutil("batiment")} title="Dessiner un bâtiment (B)">▭ Bâtiment</button>}
+          {peutModifier && <button type="button" className={bouton(outil === "vehicule")} onClick={() => setOutil("vehicule")} title="Ajouter un véhicule (T)">▬ Véhicule</button>}
+          <button type="button" className={bouton(outil === "mesure")} onClick={() => { setOutil("mesure"); setMesure([]); }} title="Mesurer (M)">↔ Mesurer</button>
+          <span className="mx-1 h-7 w-px bg-encre/30" />
+          <button type="button" className={bouton()} onClick={annuler} title="Annuler (Ctrl+Z)">↶</button>
+          <button type="button" className={bouton()} onClick={refaire} title="Refaire (Ctrl+Y)">↷</button>
+          <span className="mx-1 h-7 w-px bg-encre/30" />
+          <button type="button" className={bouton()} onClick={toutVoir} title="Tout voir (F)">Tout voir</button>
+          <label className="inline-flex items-center gap-1 text-[14px]">Grille
+            <select value={aimant} onChange={(e) => setAimant(Number(e.target.value))} className="border-2 border-encre bg-white min-h-[36px] px-1">
+              <option value={0}>libre</option><option value={1 / 12}>1 po</option><option value={0.5}>6 po</option><option value={1}>1 pi</option><option value={5}>5 pi</option>
+            </select>
+          </label>
+          <label className="inline-flex items-center gap-1 text-[14px]"><input type="checkbox" checked={aimantObjets} onChange={(e) => setAimantObjets(e.target.checked)} /> Coller aux objets</label>
+          <span className="mx-1 h-7 w-px bg-encre/30" />
+          <button type="button" className={bouton(mode === "2d")} onClick={() => setMode("2d")}>2D</button>
+          <button type="button" className={bouton(mode === "3d")} onClick={() => setMode("3d")}>3D</button>
+          <span className="ml-auto" />
+          {peutModifier && <button type="button" className="min-h-[36px] px-3 border-2 border-encre bg-rouge text-creme font-etiquette font-bold uppercase text-[14px] disabled:opacity-50" onClick={enregistrer} disabled={envoi || tableManquante}>{envoi ? "Envoi…" : modifie ? "Enregistrer ●" : "Enregistrer"}</button>}
+        </div>
+        {message && <p role="status" className={`mt-2 border-l-4 px-3 py-1.5 text-[14px] ${message.ok ? "border-olive bg-[#EEF1DF]" : "border-rouge bg-[#F7E3DE]"}`}>{message.texte}</p>}
+
+        {/* Zone de dessin */}
+        <div className="mt-2 h-[68vh] min-h-[420px] border-[3px] border-encre bg-white relative overflow-hidden">
+          {mode === "3d" ? <Vue3D objets={objets} selection={selection} problemes={problemes} /> : (
+            <svg ref={svgRef} className={`h-full w-full touch-none select-none ${curseurOutil}`}
+              onWheel={surMolette} onPointerDown={surAppui} onPointerMove={surMouvement} onPointerUp={surRelache} onPointerLeave={() => setCurseur(null)}
+              onDoubleClick={(e) => { const id = (e.target as Element).closest("[data-id]")?.getAttribute("data-id"); const o = objets.find((x) => x.id === id); if (o) zoomerSur(o); }}>
+              <defs>
+                <pattern id="grille" width={grille * z} height={grille * z} patternUnits="userSpaceOnUse" x={vue.px} y={vue.py}>
+                  <path d={`M ${grille * z} 0 L 0 0 0 ${grille * z}`} fill="none" stroke="#E8E1D2" strokeWidth={1} />
+                </pattern>
+              </defs>
+              <rect width="100%" height="100%" fill="url(#grille)" />
+              <g transform={`translate(${vue.px} ${vue.py}) scale(${z})`}>
+                {batiments.map((o) => {
+                  const choisi = selection.includes(o.id);
+                  return (
+                    <g key={o.id} data-id={o.id}>
+                      <rect x={o.x} y={o.y} width={o.l} height={o.w} fill={o.nom === "Aréna" ? "#E4DFD4" : "#F3EAD8"} stroke={choisi ? "#8E2A1E" : "#2A1D14"} strokeWidth={t(choisi ? 3 : 2)} />
+                      {o.faite != null && <line x1={o.l >= o.w ? o.x : o.x + o.l / 2} y1={o.l >= o.w ? o.y + o.w / 2 : o.y} x2={o.l >= o.w ? o.x + o.l : o.x + o.l / 2} y2={o.l >= o.w ? o.y + o.w / 2 : o.y + o.w} stroke="#C9BBA0" strokeWidth={t(1)} strokeDasharray={`${t(6)} ${t(4)}`} pointerEvents="none" />}
+                    </g>
+                  );
+                })}
+                {vehicules.map((o) => {
+                  const choisi = selection.includes(o.id), pb = problemes.has(o.id);
+                  return (
+                    <g key={o.id} data-id={o.id} className="cursor-move">
+                      <title>{o.nom}{o.note ? ` (${o.note})` : ""} · {piedsPouces(o.l)} × {piedsPouces(o.w)} × {piedsPouces(o.h)}{pb ? `\n⚠ ${problemes.get(o.id)!.join("\n⚠ ")}` : ""}</title>
+                      <rect x={o.x} y={o.y} width={o.l} height={o.w} fill={pb ? "#E9B8AC" : "#B9D3DA"} stroke={choisi ? "#8E2A1E" : pb ? "#B4432F" : "#2F5C68"} strokeWidth={t(choisi ? 2.5 : 1.2)} />
+                      {o.w * z > 10 && <text x={o.x + o.l / 2} y={o.y + o.w / 2} fontSize={Math.min(o.w * 0.45, t(12))} textAnchor="middle" dominantBaseline="middle" fill="#1E140D" pointerEvents="none">{o.nom.length * Math.min(o.w * 0.45, t(12)) * 0.55 > o.l ? o.nom.slice(0, Math.max(3, Math.floor(o.l / (Math.min(o.w * 0.45, t(12)) * 0.55)))) + "…" : o.nom}</text>}
+                    </g>
+                  );
+                })}
+                {batiments.map((o) => (
+                  <g key={`n${o.id}`} pointerEvents="none">
+                    <text x={o.x + t(6)} y={o.y + o.w - t(8)} fontSize={t(14)} fontWeight={800} fill="#8E2A1E" stroke="#F3EAD8" strokeWidth={t(3)} paintOrder="stroke">{o.nom}{z > 2 ? ` · h ${piedsPouces(o.h)}` : ""}</text>
+                  </g>
+                ))}
+                {choisis.map((o) => <g key={`c${o.id}`}>{cotes(o)}</g>)}
+                {seul && peutModifier && [[seul.x, seul.y], [seul.x + seul.l, seul.y], [seul.x + seul.l, seul.y + seul.w], [seul.x, seul.y + seul.w]].map(([x, y], i) => (
+                  <rect key={i} data-poignee={i} x={x - t(5)} y={y - t(5)} width={t(10)} height={t(10)} fill="#D9A441" stroke="#1E140D" strokeWidth={t(1)} className={i % 2 ? "cursor-nesw-resize" : "cursor-nwse-resize"} />
+                ))}
+                {glisse?.mode === "dessin" && (
+                  <g pointerEvents="none">
+                    <rect x={Math.min(glisse.depart.x, glisse.fin.x)} y={Math.min(glisse.depart.y, glisse.fin.y)} width={Math.abs(glisse.fin.x - glisse.depart.x)} height={Math.abs(glisse.fin.y - glisse.depart.y)} fill="#D9A441" fillOpacity={0.3} stroke="#8E2A1E" strokeWidth={t(1.5)} strokeDasharray={`${t(5)} ${t(3)}`} />
+                    <text x={Math.max(glisse.depart.x, glisse.fin.x) + t(6)} y={Math.max(glisse.depart.y, glisse.fin.y)} fontSize={t(13)} fill="#8E2A1E">{piedsPouces(Math.abs(glisse.fin.x - glisse.depart.x))} × {piedsPouces(Math.abs(glisse.fin.y - glisse.depart.y))}</text>
+                  </g>
+                )}
+                {glisse?.mode === "boite" && <rect x={Math.min(glisse.depart.x, glisse.fin.x)} y={Math.min(glisse.depart.y, glisse.fin.y)} width={Math.abs(glisse.fin.x - glisse.depart.x)} height={Math.abs(glisse.fin.y - glisse.depart.y)} fill="#6A97A3" fillOpacity={0.15} stroke="#2F5C68" strokeWidth={t(1)} pointerEvents="none" />}
+                {outil === "mesure" && mesure.length > 0 && (() => {
+                  const a = mesure[0], b = mesure[1] ?? (curseur ? { x: caler(curseur.x), y: caler(curseur.y) } : a);
+                  return (
+                    <g pointerEvents="none" stroke="#8E2A1E" strokeWidth={t(2)}>
+                      <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} />
+                      <circle cx={a.x} cy={a.y} r={t(4)} fill="#8E2A1E" /><circle cx={b.x} cy={b.y} r={t(4)} fill="#8E2A1E" />
+                      <text x={(a.x + b.x) / 2 + t(8)} y={(a.y + b.y) / 2 - t(8)} fontSize={t(15)} fontWeight={800} fill="#8E2A1E" stroke="#fff" strokeWidth={t(3)} paintOrder="stroke">
+                        {piedsPouces(Math.hypot(b.x - a.x, b.y - a.y))}  (↔ {piedsPouces(Math.abs(b.x - a.x))}, ↕ {piedsPouces(Math.abs(b.y - a.y))})
+                      </text>
+                    </g>
+                  );
+                })()}
+              </g>
+            </svg>
+          )}
+        </div>
+        {/* Barre d'état */}
+        <div className="flex flex-wrap gap-x-5 gap-y-1 border-x-[3px] border-b-[3px] border-encre bg-[#FBF6EC] px-3 py-1.5 text-[13px] font-etiquette">
+          <span>{curseur ? `x ${piedsPouces(curseur.x)} · y ${piedsPouces(curseur.y)}` : "—"}</span>
+          <span>{batiments.length} bâtiments · {vehicules.length} véhicules</span>
+          <span className={nbProblemes ? "font-bold text-rouge" : "text-olive-fonce"}>{nbProblemes ? `⚠ ${nbProblemes} véhicule(s) à corriger` : "✓ Aucun conflit"}</span>
+          {majLe && <span className="text-gris-brun">Enregistré le {new Date(majLe).toLocaleString("fr-CA", { dateStyle: "medium", timeStyle: "short" })}</span>}
+        </div>
+        <details className="mt-2 text-[14px]">
+          <summary className="cursor-pointer font-bold">Raccourcis clavier et souris</summary>
+          <ul className="mt-1 grid gap-0.5 sm:grid-cols-2">
+            <li><b>Glisser le fond</b> : déplacer la vue · <b>molette</b> : zoom</li>
+            <li><b>Double-clic</b> sur un objet : zoomer dessus · <b>F</b> : tout voir</li>
+            <li><b>Maj + clic</b> : ajouter à la sélection · <b>Maj + glisser</b> : sélection en boîte</li>
+            <li><b>Flèches</b> : 1 pi · <b>Maj + flèches</b> : 10 pi · <b>Alt + flèches</b> : 1 po</li>
+            <li><b>R</b> : pivoter 90° · <b>Ctrl+D</b> : dupliquer · <b>Suppr</b> : effacer</li>
+            <li><b>Ctrl+Z / Ctrl+Y</b> : annuler / refaire · <b>Échap</b> : désélectionner</li>
+            <li><b>V</b> choisir · <b>B</b> bâtiment · <b>T</b> véhicule · <b>M</b> mesurer</li>
+            <li>Bâtiment ou véhicule : <b>cliquer-glisser</b> pour dessiner, ou <b>un clic</b> pour la taille par défaut</li>
+          </ul>
+        </details>
+      </div>
+
+      {/* Panneau de droite */}
+      <aside className="grid content-start gap-4">
+        <section className="border-[3px] border-encre bg-[#FBF6EC] p-3">
+          <h2 className="font-etiquette font-extrabold text-[18px] mb-2">Propriétés</h2>
+          {!choisis.length && <p className="text-[14px] text-gris-brun">Cliquez un bâtiment ou un véhicule. Les mesures se tapent comme « 35 », « 35.5 » ou « 35’6 ».</p>}
+          {seul && <Proprietes o={seul} modifiable={peutModifier} majObjet={majObjet} problemes={problemes.get(seul.id)} />}
+          {choisis.length > 1 && (
+            <div className="grid gap-2 text-[14px]">
+              <p><b>{choisis.length}</b> objets choisis.</p>
+              {peutModifier && <div className="flex flex-wrap gap-1.5"><button type="button" className={bouton()} onClick={() => aligner("gauche")}>Aligner à gauche</button><button type="button" className={bouton()} onClick={() => aligner("haut")}>Aligner en haut</button></div>}
+            </div>
+          )}
+          {peutModifier && !!choisis.length && (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              <button type="button" className={bouton()} onClick={pivoter}>Pivoter 90°</button>
+              <button type="button" className={bouton()} onClick={dupliquer}>Dupliquer</button>
+              <button type="button" className="min-h-[36px] px-2.5 border-2 border-rouge text-rouge bg-white font-etiquette font-bold text-[14px]" onClick={supprimer}>Effacer</button>
+            </div>
+          )}
+        </section>
+
+        <section className="border-[3px] border-encre bg-[#FBF6EC] p-3">
+          <h2 className="font-etiquette font-extrabold text-[18px]">Demandes à placer</h2>
+          <p className="text-[13px] text-gris-brun mb-2">Demandes de remisage approuvées ou payées. « Placer » cherche la première place libre, du fond (ouest) vers l’avant{seul?.type === "batiment" ? `, dans ${seul.nom}` : ""}.</p>
+          {!demandesLibres.length && <p className="text-[14px]">Aucune demande en attente de place.</p>}
+          {peutModifier && demandesLibres.length > 1 && <button type="button" className={`${bouton()} mb-2 w-full`} onClick={() => placerDemandes(demandesLibres)}>Placer les {demandesLibres.length} (les plus longs d’abord)</button>}
+          <ul className="grid gap-1.5 max-h-[300px] overflow-auto">
+            {demandesLibres.map((d) => (
+              <li key={d.id} className="flex items-center justify-between gap-2 border-2 border-encre/20 bg-white px-2 py-1 text-[14px]">
+                <span className="min-w-0"><b className="block truncate">{d.nom}</b><span className="text-gris-brun">{d.type} · {piedsPouces(d.l)}{d.w ? ` × ${piedsPouces(d.w)}` : ""}{d.h ? ` × ${piedsPouces(d.h)}` : ""}</span></span>
+                {peutModifier && <button type="button" className={bouton()} onClick={() => placerDemandes([d])}>Placer</button>}
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="border-[3px] border-encre bg-[#FBF6EC] p-3">
+          <h2 className="font-etiquette font-extrabold text-[18px] mb-2">Bâtiments</h2>
+          <ul className="grid gap-1 text-[14px]">
+            {batiments.map((b) => {
+              const dedans = vehicules.filter((v) => batimentDe(v, objets)?.id === b.id);
+              const occ = dedans.reduce((s, v) => s + v.l * v.w, 0) / (b.l * b.w);
+              return (
+                <li key={b.id}>
+                  <button type="button" className="flex w-full items-center justify-between gap-2 px-1.5 py-1 text-left hover:bg-kraft" onClick={() => { setSelection([b.id]); zoomerSur(b); }}>
+                    <span><b>{b.nom}</b> <span className="text-gris-brun">{piedsPouces(b.l)} × {piedsPouces(b.w)}</span></span>
+                    <span className="text-[13px]">{dedans.length} · {Math.round(occ * 100)} %</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
+        <section className="border-[3px] border-encre bg-[#FBF6EC] p-3">
+          <h2 className="font-etiquette font-extrabold text-[18px] mb-2">Fichiers</h2>
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" className={bouton()} onClick={() => telecharger("plan-remisage.dxf", versDxf(objets), "application/dxf")}>Exporter DXF (AutoCAD)</button>
+            <button type="button" className={bouton()} onClick={() => telecharger("plan-remisage.json", JSON.stringify({ version: 1, objets }, null, 1), "application/json")}>Copie de sauvegarde</button>
+            {peutModifier && <button type="button" className={bouton()} onClick={() => fichierRef.current?.click()}>Importer une copie</button>}
+            {peutModifier && <button type="button" className={bouton()} onClick={() => { if (confirm("Revenir aux bâtiments de départ? Les véhicules placés seront retirés.")) { changer(PLAN_DEPART.objets); setSelection([]); } }}>Repartir du croquis</button>}
+            <input ref={fichierRef} type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importer(f); e.target.value = ""; }} />
+          </div>
+        </section>
+      </aside>
+    </div>
+  );
+}
+
+/** Champs des propriétés d'un objet : chaque mesure se tape au clavier (Entrée ou quitter le champ pour appliquer). */
+function Proprietes({ o, modifiable, majObjet, problemes }: { o: Objet; modifiable: boolean; majObjet: (id: string, c: Partial<Objet>) => void; problemes?: string[] }) {
+  const champ = "w-full min-h-[36px] border-2 border-encre bg-white px-2 text-[15px]";
+  const etiq = "block font-etiquette font-bold uppercase text-[12px] text-gris-brun";
+  return (
+    <div className="grid gap-2">
+      <label><span className={etiq}>Nom</span>
+        <input key={`${o.id}-nom-${o.nom}`} defaultValue={o.nom} disabled={!modifiable} className={champ}
+          onBlur={(e) => e.target.value.trim() && e.target.value !== o.nom && majObjet(o.id, { nom: e.target.value.trim() })}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+      </label>
+      <div className="grid grid-cols-2 gap-2">
+        <Mesure key={`${o.id}-1008-${o.x}`} etiquette="X (ouest → est)" valeur={o.x} modifiable={modifiable} surChange={(v) => v != null && majObjet(o.id, { x: v })} />
+        <Mesure key={`${o.id}-3389-${o.y}`} etiquette="Y (nord → sud)" valeur={o.y} modifiable={modifiable} surChange={(v) => v != null && majObjet(o.id, { y: v })} />
+        <Mesure key={`${o.id}-8266-${o.l}`} etiquette="Longueur" valeur={o.l} min={0.5} modifiable={modifiable} surChange={(v) => v != null && majObjet(o.id, { l: v })} />
+        <Mesure key={`${o.id}-212-${o.w}`} etiquette="Largeur" valeur={o.w} min={0.5} modifiable={modifiable} surChange={(v) => v != null && majObjet(o.id, { w: v })} />
+        <Mesure key={`${o.id}-5002-${o.h}`} etiquette={o.type === "batiment" ? "Hauteur libre" : "Hauteur"} valeur={o.h} min={0.5} modifiable={modifiable} surChange={(v) => v != null && majObjet(o.id, { h: v })} />
+        {o.type === "batiment" && <Mesure key={`${o.id}-9340-${o.faite ?? null}`} etiquette="Faîte (vide = plat)" valeur={o.faite ?? null} min={0} modifiable={modifiable} vide surChange={(v) => majObjet(o.id, { faite: v })} />}
+      </div>
+      {o.note && <p className="text-[13px] text-gris-brun">{o.note}</p>}
+      {problemes?.length ? <ul className="border-l-4 border-rouge bg-[#F7E3DE] px-2 py-1 text-[13px]">{problemes.map((p) => <li key={p}>⚠ {p}</li>)}</ul> : o.type === "vehicule" ? <p className="text-[13px] text-olive-fonce">✓ Dégagements respectés</p> : null}
+    </div>
+  );
+}
+
+function Mesure({ etiquette, valeur, surChange, modifiable, min, vide }: { etiquette: string; valeur: number | null; surChange: (v: number | null) => void; modifiable: boolean; min?: number; vide?: boolean }) {
+  const [texte, setTexte] = useState(valeur == null ? "" : piedsPouces(valeur));
+  const [erreur, setErreur] = useState(false);
+  const appliquer = () => {
+    if (vide && !texte.trim()) { if (valeur != null) surChange(null); return; }
+    const v = lirePieds(texte);
+    if (v == null || (min != null && v < min)) { setErreur(true); return; }
+    setErreur(false);
+    if (Math.abs(v - (valeur ?? NaN)) > 1e-6 || valeur == null) surChange(Math.round(v * 1000) / 1000);
+  };
+  return (
+    <label>
+      <span className="block font-etiquette font-bold uppercase text-[12px] text-gris-brun">{etiquette}</span>
+      <input value={texte} disabled={!modifiable} onChange={(e) => setTexte(e.target.value)} onBlur={appliquer}
+        onKeyDown={(e) => { if (e.key === "Enter") appliquer(); if (e.key === "Escape") setTexte(valeur == null ? "" : piedsPouces(valeur)); }}
+        aria-invalid={erreur} className={`w-full min-h-[36px] border-2 bg-white px-2 text-[15px] ${erreur ? "border-rouge" : "border-encre"}`} />
+    </label>
+  );
+}

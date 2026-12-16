@@ -13,6 +13,7 @@ const GROUPES: { titre: string; liens: { href: string; texte: string; superAdmin
       { href: "/admin/reservations", texte: "Salles" },
       { href: "/admin/kiosques", texte: "Kiosques" },
       { href: "/admin/remisage", texte: "Remisage" },
+      { href: "/admin/plan-remisage", texte: "Plan du remisage" },
       { href: "/admin/danse", texte: "Danse" },
     ],
   },
