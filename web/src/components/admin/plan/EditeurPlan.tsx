@@ -21,7 +21,8 @@ type Glisse =
   | { mode: "deplacer"; depart: Pt; origines: Map<string, Pt>; bouge: boolean }
   | { mode: "poignee"; id: string; coin: number; origine: Objet }
   | { mode: "dessin"; depart: Pt; fin: Pt }
-  | { mode: "boite"; depart: Pt; fin: Pt };
+  | { mode: "boite"; depart: Pt; fin: Pt }
+  | { mode: "pince"; d0: number; c0: Pt; vue: Vue };   // deux doigts : zoom et déplacement de la vue
 
 const CLE_BROUILLON = "plan-remisage-brouillon";
 const NOM_PLAN = "principal";
@@ -92,6 +93,9 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   const [selection, setSelection] = useState<string[]>([]);
   const [outil, setOutil] = useState<Outil>("choisir");
   const [voir3d, setVoir3d] = useState(true);
+  // Plein écran (cellulaire en paysage) : le plan seul, gros boutons, doigts
+  const [pleinEcran, setPleinEcran] = useState(false);
+  const pointeurs = useRef(new Map<number, Pt>());   // doigts posés sur le plan (position écran)
   // Le dessin ne capte la molette et le clavier qu'après un clic dedans ; un clic ailleurs le libère
   const [actif, setActif] = useState(false);
   const actifRef = useRef(false);
@@ -287,7 +291,19 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       setVue({ z, px: 40 - minX * z + (r.width - 80 - (maxX - minX) * z) / 2, py: 40 - minY * z + (r.height - 80 - (maxY - minY) * z) / 2 });
     });
     return () => cancelAnimationFrame(id);
-  }, [voir3d]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [voir3d, pleinEcran]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Plein écran : la page derrière ne défile plus
+  useEffect(() => {
+    if (!pleinEcran) return;
+    const avant = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = avant; };
+  }, [pleinEcran]);
+  const basculerPleinEcran = (oui: boolean) => {
+    setPleinEcran(oui);
+    actifRef.current = oui; setActif(oui);   // en plein écran, le dessin est actif d'office
+    if (oui) setVoir3d(false);
+  };
 
   // Placer une demande de remisage : première place libre (bâtiment choisi, sinon le premier qui a de la place)
   const placerDemandes = (liste: DemandePlan[]) => {
@@ -395,7 +411,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       const cible = e.target as HTMLElement;
       if (cible.closest("input, textarea, select")) return;
       if (!actifRef.current) return;       // raccourcis seulement quand le dessin est actif
-      if (e.key === "Escape" && !selection.length) { actifRef.current = false; setActif(false); return; }
+      if (e.key === "Escape" && !selection.length) { if (pleinEcran) { setPleinEcran(false); return; } actifRef.current = false; setActif(false); return; }
       const ctrl = e.ctrlKey || e.metaKey;
       const pas = e.shiftKey ? 10 : e.altKey ? 1 / 12 : 1;
       if (ctrl && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) refaire(); else annuler(); }
@@ -421,7 +437,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     };
     window.addEventListener("keydown", touche);
     return () => window.removeEventListener("keydown", touche);
-  }, [annuler, refaire, dupliquer, supprimer, deplacer, pivoter, toutVoir, objets, peutModifier, selection.length]);
+  }, [annuler, refaire, dupliquer, supprimer, deplacer, pivoter, toutVoir, objets, peutModifier, selection.length, pleinEcran]);
 
   // ---------- Souris ----------
   // Molette : écouteur natif non passif, sinon la page défile en même temps que le zoom (effet « en double »)
@@ -440,7 +456,14 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     return () => zone.removeEventListener("wheel", molette);
   }, []);
   const surAppui = (e: React.PointerEvent) => {
-    svgRef.current!.setPointerCapture(e.pointerId);
+    try { svgRef.current!.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
+    pointeurs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointeurs.current.size >= 2) {
+      // Deuxième doigt : on passe au pincement (zoom + déplacement de la vue)
+      const [a, b] = [...pointeurs.current.values()];
+      setGlisse({ mode: "pince", d0: Math.hypot(b.x - a.x, b.y - a.y) || 1, c0: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, vue });
+      return;
+    }
     const p = versPieds(e);
     const el = (e.target as Element).closest("[data-id], [data-poignee]");
     if (e.button === 1 || (e.button === 0 && e.altKey)) { setGlisse({ mode: "pan", depart: { x: e.clientX, y: e.clientY }, vue }); return; }
@@ -464,6 +487,13 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       setGlisse({ mode: "poignee", id: seul.id, coin: Number(poignee), origine: seul }); return;
     }
     const id = el?.getAttribute("data-id");
+    // Au doigt, toucher un objet pas encore choisi le choisit seulement : glisser déplace alors la vue.
+    // Il faut le choisir d'abord pour le traîner (sinon on déplace des véhicules en voulant se promener).
+    if (id && e.pointerType === "touch" && !selection.includes(id)) {
+      setSelection([id]);
+      setGlisse({ mode: "pan", depart: { x: e.clientX, y: e.clientY }, vue });
+      return;
+    }
     if (id) {
       let sel = selection;
       if (e.shiftKey) sel = selection.includes(id) ? selection.filter((s) => s !== id) : [...selection, id];
@@ -480,6 +510,18 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     setGlisse({ mode: "pan", depart: { x: e.clientX, y: e.clientY }, vue });
   };
   const surMouvement = (e: React.PointerEvent) => {
+    if (pointeurs.current.has(e.pointerId)) pointeurs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (glisse?.mode === "pince") {
+      if (pointeurs.current.size < 2) return;
+      const [a, b] = [...pointeurs.current.values()];
+      const r = svgRef.current!.getBoundingClientRect();
+      const d = Math.hypot(b.x - a.x, b.y - a.y), c = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const v = glisse.vue, z = Math.min(60, Math.max(0.2, v.z * d / glisse.d0));
+      // Le point du plan qui était sous les doigts reste sous les doigts
+      const wx = (glisse.c0.x - r.left - v.px) / v.z, wy = (glisse.c0.y - r.top - v.py) / v.z;
+      setVue({ z, px: c.x - r.left - wx * z, py: c.y - r.top - wy * z });
+      return;
+    }
     const p = versPieds(e);
     setCurseur(p);
     if (!glisse) {
@@ -491,7 +533,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       setVue({ ...glisse.vue, px: glisse.vue.px + e.clientX - glisse.depart.x, py: glisse.vue.py + e.clientY - glisse.depart.y });
     } else if (glisse.mode === "deplacer") {
       const dx = p.x - glisse.depart.x, dy = p.y - glisse.depart.y;
-      if (!glisse.bouge && Math.hypot(dx, dy) * vue.z < 3) return;
+      if (!glisse.bouge && Math.hypot(dx, dy) * vue.z < (e.pointerType === "touch" ? 8 : 3)) return;
       if (!glisse.bouge) { passe.current.push(objets); futur.current = []; setGlisse({ ...glisse, bouge: true }); }
       // L'objet sous la souris sert de référence pour l'aimantation
       const [refId, ref] = [...glisse.origines.entries()][0];
@@ -520,6 +562,8 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     }
   };
   const surRelache = (e: React.PointerEvent) => {
+    pointeurs.current.delete(e.pointerId);
+    if (glisse?.mode === "pince") { if (pointeurs.current.size < 2) setGlisse(null); return; }
     if (glisse?.mode === "dessin") {
       // Position finale prise au relâchement (un glissé rapide peut sauter des mouvements)
       const p = versPieds(e);
@@ -640,6 +684,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
           <label className="inline-flex items-center gap-1 text-[14px]"><input type="checkbox" checked={aimantObjets} onChange={(e) => setAimantObjets(e.target.checked)} /> Coller aux objets</label>
           <span className="mx-1 h-7 w-px bg-encre/30" />
           <button type="button" className={bouton(voir3d)} onClick={() => setVoir3d((v) => !v)} title="Afficher la vue 3D à côté du plan">3D {voir3d ? "✓" : ""}</button>
+          <button type="button" className={bouton()} onClick={() => basculerPleinEcran(true)} title="Le plan seul sur tout l’écran : pratique sur un cellulaire tourné de côté">⛶ Plein écran</button>
           <span className="ml-auto" />
           {peutModifier && <button type="button" className="min-h-[36px] px-3 border-2 border-encre bg-rouge text-creme font-etiquette font-bold uppercase text-[14px] disabled:opacity-50" onClick={enregistrer} disabled={envoi || tableManquante}>{envoi ? "Envoi…" : modifie ? "Enregistrer ●" : "Enregistrer"}</button>}
         </div>
@@ -681,10 +726,14 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
         <p className={`${voir3d ? "lg:col-span-2" : ""} px-1 text-[13px] font-etiquette font-bold ${actif ? "text-creme" : "text-gris-brun"}`}>
           {actif ? "Dessin actif : molette = zoom, raccourcis clavier. Cliquez à l’extérieur (ou Échap) pour revenir à la page." : "Cliquez dans le dessin pour travailler dedans. Avant ça, la molette fait défiler la page normalement."}
         </p>
-        <div ref={zone2dRef} className="h-[62vh] min-h-[420px] border-[3px] border-encre bg-white relative overflow-hidden">
-          <span className="pointer-events-none absolute right-2 top-2 z-10 bg-white/80 px-1.5 font-etiquette font-bold text-[12px] uppercase">Plan 2D</span>
-            <svg ref={svgRef} className={`h-full w-full touch-none select-none ${curseurOutil}`}
-              onPointerDown={surAppui} onPointerMove={surMouvement} onPointerUp={surRelache} onPointerLeave={() => setCurseur(null)}
+        <div ref={zone2dRef} className={pleinEcran ? "fixed inset-0 z-[70] bg-white overflow-hidden" : "h-[62vh] min-h-[320px] sm:min-h-[420px] border-[3px] border-encre bg-white relative overflow-hidden"}>
+          {!pleinEcran && <span className="pointer-events-none absolute right-2 top-2 z-10 bg-white/80 px-1.5 font-etiquette font-bold text-[12px] uppercase">Plan 2D</span>}
+          {pleinEcran && <BarresPleinEcran seul={seul} pos={pos} problemes={problemes} modifiable={peutModifier}
+            fermer={() => basculerPleinEcran(false)} toutVoir={toutVoir} annuler={annuler} refaire={refaire} pivoter={pivoter}
+            deselectionner={() => setSelection([])} basculerFait={(o) => majObjet(o.id, { fait: !o.fait })} />}
+            {/* Inactif : un doigt fait défiler la page ; actif : les doigts travaillent dans le plan */}
+            <svg ref={svgRef} className={`h-full w-full select-none ${actif || pleinEcran ? "touch-none" : "touch-pan-y"} ${curseurOutil}`}
+              onPointerDown={surAppui} onPointerMove={surMouvement} onPointerUp={surRelache} onPointerCancel={surRelache} onPointerLeave={() => setCurseur(null)}
               onDoubleClick={(e) => { const id = (e.target as Element).closest("[data-id]")?.getAttribute("data-id"); const o = objets.find((x) => x.id === id); if (o) zoomerSur(o); }}>
               <defs>
                 {/* Hachures : tailles en pieds (utilisées dans le groupe mis à l'échelle), donc divisées par le zoom */}
@@ -795,8 +844,8 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
               </g>
             </svg>
         </div>
-        {voir3d && (
-          <div className="h-[62vh] min-h-[420px] border-[3px] border-encre bg-white relative overflow-hidden">
+        {voir3d && !pleinEcran && (
+          <div className="h-[62vh] min-h-[320px] sm:min-h-[420px] border-[3px] border-encre bg-white relative overflow-hidden">
             <Vue3D objets={objets} selection={selection} problemes={problemes} actifRef={actifRef} />
           </div>
         )}
@@ -1100,5 +1149,40 @@ function ListeParBatiment({ objets, pos, bouges, problemes, modifiable, selectio
         )}
       </div>
     </section>
+  );
+}
+
+/** Gros boutons par-dessus le plan en plein écran (cellulaire) : quitter, cadrer, annuler ; véhicule choisi : rentré, pivoter. */
+function BarresPleinEcran({ seul, pos, problemes, modifiable, fermer, toutVoir, annuler, refaire, pivoter, deselectionner, basculerFait }: {
+  seul: Objet | null; pos: Map<string, Position>; problemes: Map<string, string[]>; modifiable: boolean;
+  fermer: () => void; toutVoir: () => void; annuler: () => void; refaire: () => void; pivoter: () => void;
+  deselectionner: () => void; basculerFait: (o: Objet) => void;
+}) {
+  const gros = "min-h-[44px] min-w-[44px] px-3 border-2 border-encre font-etiquette font-bold text-[15px] shadow-[2px_2px_0_#1E140D] active:translate-y-px";
+  const p = seul ? pos.get(seul.id) : undefined;
+  const pb = seul ? problemes.get(seul.id) : undefined;
+  return (
+    <>
+      <div className="absolute left-2 top-2 z-10 flex flex-wrap gap-1.5">
+        <button type="button" className={`${gros} bg-encre text-creme`} onClick={fermer}>✕ Quitter</button>
+        <button type="button" className={`${gros} bg-white`} onClick={toutVoir}>Tout voir</button>
+        {modifiable && <button type="button" className={`${gros} bg-white`} onClick={annuler} aria-label="Annuler">↶</button>}
+        {modifiable && <button type="button" className={`${gros} bg-white`} onClick={refaire} aria-label="Refaire">↷</button>}
+      </div>
+      {!seul && <p className="pointer-events-none absolute bottom-2 left-2 right-2 z-10 bg-white/90 px-2 py-1 text-center text-[13px]">2 doigts : zoomer · 1 doigt : se déplacer · toucher un véhicule pour le choisir, puis le glisser pour le bouger</p>}
+      {seul && (
+        <div className="absolute bottom-2 left-2 right-2 z-10 flex flex-wrap items-center gap-1.5 border-2 border-encre bg-[#FBF6EC]/95 p-1.5">
+          <p className="mr-auto min-w-0 px-1 text-[14px] leading-tight">
+            <b className="block truncate">{seul.fait ? "✓ " : ""}{seul.nom}</b>
+            <span className="text-gris-brun">{p ? `${p.batiment.nom} · voie ${p.voie} · ${p.rang}${p.rang === 1 ? "er (fond)" : "e"}` : seul.type === "vehicule" ? "Hors bâtiment" : ""}{pb ? ` · ⚠ ${pb[0]}` : ""}</span>
+          </p>
+          {modifiable && seul.type === "vehicule" && (
+            <button type="button" className={`${gros} ${seul.fait ? "bg-[#8DB39C]" : "bg-white"}`} onClick={() => basculerFait(seul)}>{seul.fait ? "✓ Rentré" : "Marquer rentré"}</button>
+          )}
+          {modifiable && <button type="button" className={`${gros} bg-white`} onClick={pivoter}>⟲ Pivoter</button>}
+          <button type="button" className={`${gros} bg-white`} onClick={deselectionner} aria-label="Fermer">✕</button>
+        </div>
+      )}
+    </>
   );
 }
