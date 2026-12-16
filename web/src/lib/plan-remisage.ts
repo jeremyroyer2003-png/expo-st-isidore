@@ -1,9 +1,15 @@
 // Plan de remisage : types, bâtiments de départ (croquis satellite v2) et règles de vérification.
 // Toutes les mesures sont en pieds. x vers l'est, y vers le sud (comme l'écran).
 
-/** batiment · vehicule · interdit (zone sans véhicule) · plafond (zone plus basse, h = hauteur libre) · poteau */
-export type TypeObjet = "batiment" | "vehicule" | "interdit" | "plafond" | "poteau";
-export const TYPES: TypeObjet[] = ["batiment", "vehicule", "interdit", "plafond", "poteau"];
+/**
+ * batiment · vehicule · interdit (zone sans véhicule) · plafond (zone plus basse, h = hauteur libre) · poteau ·
+ * secteur (partie d'un bâtiment remplie dans son propre sens)
+ */
+export type TypeObjet = "batiment" | "vehicule" | "interdit" | "plafond" | "poteau" | "secteur";
+export const TYPES: TypeObjet[] = ["batiment", "vehicule", "interdit", "plafond", "poteau", "secteur"];
+/** Sens des voies : x = est-ouest, y = nord-sud. Fond : « debut » = ouest ou nord, « fin » = est ou sud (la porte est en face). */
+export type Sens = "x" | "y";
+export type Fond = "debut" | "fin";
 
 export type Objet = {
   id: string;
@@ -17,7 +23,15 @@ export type Objet = {
   faite?: number | null; // bâtiment : hauteur du faîte (toit en pignon), sinon toit plat
   demandeId?: string; // véhicule lié à une demande de remisage
   note?: string;
+  sens?: Sens;        // bâtiment ou secteur : sens des voies (défaut : le long du grand côté)
+  fond?: Fond;        // bâtiment ou secteur : côté du fond (défaut : ouest ou nord)
+  fait?: boolean;     // véhicule rentré pour vrai : l'optimiseur ne le bouge plus
+  paye?: boolean;     // véhicule : false = demande pas encore payée (place provisoire)
 };
+
+/** Sens et fond d'un bâtiment ou d'un secteur, avec les valeurs par défaut. */
+export const sensDe = (o: Objet): Sens => o.sens ?? (o.l >= o.w ? "x" : "y");
+export const fondDe = (o: Objet): Fond => o.fond ?? "debut";
 
 export type Plan = { version: 1; objets: Objet[] };
 
@@ -140,7 +154,7 @@ export function versDxf(objets: Objet[]): string {
   const maxY = Math.max(0, ...objets.map((o) => o.y + o.w));
   const l: (string | number)[] = [0, "SECTION", 2, "HEADER", 9, "$INSUNITS", 70, 2, 0, "ENDSEC", 0, "SECTION", 2, "ENTITIES"];
   for (const o of objets) {
-    const calque = { batiment: "BATIMENTS", vehicule: "VEHICULES", interdit: "ZONES_INTERDITES", plafond: "PLAFONDS_BAS", poteau: "POTEAUX" }[o.type];
+    const calque = { batiment: "BATIMENTS", vehicule: "VEHICULES", interdit: "ZONES_INTERDITES", plafond: "PLAFONDS_BAS", poteau: "POTEAUX", secteur: "SECTEURS" }[o.type];
     const Y = (y: number) => (maxY - y).toFixed(3);
     l.push(0, "POLYLINE", 8, calque, 66, 1, 70, 1);
     for (const [x, y] of [[o.x, o.y], [o.x + o.l, o.y], [o.x + o.l, o.y + o.w], [o.x, o.y + o.w]]) l.push(0, "VERTEX", 8, calque, 10, x.toFixed(3), 20, Y(y), 30, 0);

@@ -4,14 +4,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { enregistrerPlan } from "@/actions/admin/plan";
 import {
-  batimentDe, DEGAGEMENT, lirePieds, PLAN_DEPART, piedsPouces, premierePlace, verifier, versDxf,
+  batimentDe, DEGAGEMENT, fondDe, lirePieds, PLAN_DEPART, piedsPouces, premierePlace, sensDe, verifier, versDxf,
   type Objet, type Plan,
 } from "@/lib/plan-remisage";
 import Vue3D from "./Vue3D";
-import { optimiser, type Rapport } from "@/lib/plan-optimiseur";
+import { ajuster, optimiser, type Rapport } from "@/lib/plan-optimiseur";
 
 export type DemandePlan = { id: string; nom: string; type: string; modele: string; l: number; w: number | null; h: number | null; statut: string };
-type Outil = "choisir" | "batiment" | "vehicule" | "interdit" | "plafond" | "poteau" | "mesure";
+type Outil = "choisir" | "batiment" | "vehicule" | "interdit" | "plafond" | "poteau" | "secteur" | "mesure";
 type Vue = { z: number; px: number; py: number };
 type Pt = { x: number; y: number };
 type Guides = { x: number | null; y: number | null };   // lignes d'alignement affichées pendant un geste
@@ -27,10 +27,57 @@ const CLE_BROUILLON = "plan-remisage-brouillon";
 const NOM_PLAN = "principal";
 const uid = () => Math.random().toString(36).slice(2, 10);
 const arrondi = (v: number) => Math.round(v * 1000) / 1000;
-const NOMS_TYPES: Record<Objet["type"], string> = { batiment: "Bâtiment", vehicule: "Véhicule", interdit: "Zone interdite", plafond: "Plafond bas", poteau: "Poteau" };
+const NOMS_TYPES: Record<Objet["type"], string> = { batiment: "Bâtiment", vehicule: "Véhicule", interdit: "Zone interdite", plafond: "Plafond bas", poteau: "Poteau", secteur: "Secteur" };
 const VEHICULE_DEFAUT = { l: 35, w: 8.5, h: 12 };
 const POTEAU_DEFAUT = 8 / 12;   // 8 po × 8 po
 const au = (a: number, b: number) => a + Math.round(Math.random() * (b - a) * 2) / 2;   // au hasard, au ½ pied
+
+export type Position = { batiment: Objet; aire: Objet; voie: number; rang: number };
+/** Voie et rang (1 = au fond) de chaque véhicule, d'après le sens et le fond de son bâtiment ou secteur. */
+function positions(objets: Objet[]): Map<string, Position> {
+  const res = new Map<string, Position>();
+  const secteurs = objets.filter((o) => o.type === "secteur");
+  const groupes = new Map<string, { aire: Objet; bat: Objet; vs: Objet[] }>();
+  for (const v of objets) {
+    if (v.type !== "vehicule") continue;
+    const bat = batimentDe(v, objets); if (!bat) continue;
+    const cx = v.x + v.l / 2, cy = v.y + v.w / 2;
+    const aire = secteurs.find((s) => cx >= s.x && cx <= s.x + s.l && cy >= s.y && cy <= s.y + s.w) ?? bat;
+    const g = groupes.get(aire.id) ?? { aire, bat, vs: [] };
+    g.vs.push(v); groupes.set(aire.id, g);
+  }
+  for (const { aire, bat, vs } of groupes.values()) {
+    const sens = sensDe(aire), fin = fondDe(aire) === "fin";
+    const travers = (v: Objet) => (sens === "x" ? v.y : v.x), long = (v: Objet) => (sens === "x" ? v.x : v.y);
+    const bandes: number[] = [];
+    for (const t of vs.map(travers).sort((a, b) => a - b)) if (!bandes.length || t - bandes[bandes.length - 1] > 0.3) bandes.push(t);
+    const voieDe = (v: Objet) => bandes.findIndex((b) => Math.abs(travers(v) - b) <= 0.3) + 1;
+    const parVoie = new Map<number, Objet[]>();
+    for (const v of vs) parVoie.set(voieDe(v), [...(parVoie.get(voieDe(v)) ?? []), v]);
+    for (const [voie, liste] of parVoie) {
+      liste.sort((a, b) => (fin ? long(b) + (sens === "x" ? b.l : b.w) - long(a) - (sens === "x" ? a.l : a.w) : long(a) - long(b)));
+      liste.forEach((v, i) => res.set(v.id, { batiment: bat, aire, voie, rang: i + 1 }));
+    }
+  }
+  return res;
+}
+
+const TYPES_ESSAI: [string, number, () => { l: number; w: number; h: number }][] = [
+  ["Roulotte", 0.45, () => ({ l: au(18, 38), w: 8, h: au(10, 11.5) })],
+  ["Sellette", 0.2, () => ({ l: au(28, 42), w: 8.5, h: au(12.5, 13.4) })],
+  ["Motorisé", 0.1, () => ({ l: au(24, 40), w: 8.5, h: au(11, 12.5) })],
+  ["Bateau", 0.1, () => ({ l: au(16, 26), w: au(7.5, 8.5), h: au(7, 9) })],
+  ["Auto", 0.1, () => ({ l: au(15, 20), w: au(6, 7), h: au(5, 6.5) })],
+  ["Moto", 0.05, () => ({ l: au(7, 9), w: au(3, 5.5), h: 4.5 })],
+];
+/** Véhicules inventés (nommés « ESSAI ») pour voir l'optimiseur travailler avant d'avoir la vraie liste. */
+function flotteEssai(n: number, paye: boolean, depart = 1): Objet[] {
+  return Array.from({ length: n }, (_, i): Objet => {
+    let r = Math.random(), k = TYPES_ESSAI[0];
+    for (const x of TYPES_ESSAI) { if (r < x[1]) { k = x; break; } r -= x[1]; }
+    return { id: uid(), type: "vehicule", nom: `ESSAI ${paye ? "" : "pas payé · "}${k[0]} ${depart + i}`, x: 0, y: 0, paye, ...k[2]() };
+  });
+}
 
 export default function EditeurPlan({ initial, majLe, peutModifier, demandes, tableManquante }: {
   initial: Plan | null; majLe: string | null; peutModifier: boolean; demandes: DemandePlan[]; tableManquante: boolean;
@@ -62,6 +109,8 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   const [glisse, setGlisse] = useState<Glisse | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
   const [rapport, setRapport] = useState<(Rapport & { avant: Rapport }) | null>(null);
+  const [marge, setMarge] = useState(1);                          // jeu ajouté à chaque véhicule (pieds)
+  const [bouges, setBouges] = useState<Set<string>>(new Set());   // réajustés par le dernier calcul (en orange)
   const [modifie, setModifie] = useState(false);
   const [brouillon, setBrouillon] = useState<Plan | null>(null);
   const [envoi, setEnvoi] = useState(false);
@@ -234,7 +283,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     const rates: string[] = [];
     const nouveaux: string[] = [];
     for (const d of [...liste].sort((a, b) => b.l - a.l)) {        // les plus longs d'abord
-      const v: Objet = { id: uid(), type: "vehicule", nom: `${d.nom} · ${d.type}`, x: 0, y: 0, l: d.l, w: d.w ?? VEHICULE_DEFAUT.w, h: d.h ?? VEHICULE_DEFAUT.h, demandeId: d.id, note: d.modele };
+      const v: Objet = { id: uid(), type: "vehicule", nom: `${d.nom} · ${d.type}`, x: 0, y: 0, l: d.l, w: d.w ?? VEHICULE_DEFAUT.w, h: d.h ?? VEHICULE_DEFAUT.h, demandeId: d.id, note: d.modele, paye: d.statut === "depot_paye" };
       const place = batiments.map((b) => premierePlace(v, b, os)).find(Boolean);
       if (place) Object.assign(v, place);
       else {
@@ -266,35 +315,41 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     if (!b || !aire(b)) { setMessage({ ok: false, texte: "Cette zone n'est dans aucun bâtiment." }); return; }
     majObjet(z.id, { x: b.x, y: b.y, l: b.l, w: b.w });
   };
- // Tout replacer d'un coup : véhicules déjà dans le plan + demandes pas encore placées, puis amélioration
-  const toutOptimiser = (extra: Objet[] = []) => {
+ // Remplir : véhicules du plan + demandes pas encore placées (+ véhicules d'essai).
+  // « ajuster » garde les places quand c'est possible ; « tout » réorganise tout ce qui n'est pas encore rentré.
+  const lancer = (mode: "ajuster" | "tout", extra: Objet[] = [], sansEssai = false) => {
     if (!peutModifier) return;
-    const nouveaux = demandesLibres.map((d): Objet => ({ id: uid(), type: "vehicule", nom: `${d.nom} · ${d.type}`, x: 0, y: 0, l: d.l, w: d.w ?? VEHICULE_DEFAUT.w, h: d.h ?? VEHICULE_DEFAUT.h, demandeId: d.id, note: d.modele }));
-    const vehicules = [...objets.filter((o) => o.type === "vehicule"), ...nouveaux, ...extra];
+    const nouveaux = demandesLibres.map((d): Objet => ({ id: uid(), type: "vehicule", nom: `${d.nom} · ${d.type}`, x: 0, y: 0, l: d.l, w: d.w ?? VEHICULE_DEFAUT.w, h: d.h ?? VEHICULE_DEFAUT.h, demandeId: d.id, note: d.modele, paye: d.statut === "depot_paye" }));
+    const base = objets.filter((o) => o.type === "vehicule" && !(sansEssai && o.nom.startsWith("ESSAI ")));
+    const vehicules = [...base, ...nouveaux, ...extra];
     if (!vehicules.length) { setMessage({ ok: false, texte: "Aucun véhicule à placer." }); return; }
-    const r = optimiser(objets, vehicules);
-    changer((os) => [...os.filter((o) => o.type !== "vehicule"), ...r.vehicules]);
-    setSelection([]); setRapport({ ...r.rapport, avant: r.avant });
-    setMessage({ ok: !r.rapport.nonPlaces.length, texte: `${r.rapport.places} sur ${r.rapport.total} placés. Ctrl+Z pour revenir en arrière.` });
+    const bien = new Set(base.filter((v) => batimentDe(v, objets) && !problemes.has(v.id)).map((v) => v.id));
+    const r = mode === "ajuster" ? ajuster(objets, vehicules, bien, { marge }) : { ...optimiser(objets, vehicules, { marge }), mode: "reorganise" as const, liberes: [] as string[] };
+    const avant = new Map(vehicules.map((v) => [v.id, v]));
+    const deplaces = r.vehicules.filter((v) => bien.has(v.id) && (Math.abs(avant.get(v.id)!.x - v.x) > 0.01 || Math.abs(avant.get(v.id)!.y - v.y) > 0.01));
+    const faits = vehicules.filter((v) => v.fait);
+    changer((os) => [...os.filter((o) => o.type !== "vehicule"), ...faits, ...r.vehicules]);
+    setSelection([]); setBouges(new Set(deplaces.map((v) => v.id))); setRapport({ ...r.rapport, avant: r.avant });
+    const dehors = r.rapport.nonPlaces;
+    const nouvCases = vehicules.length - base.length - dehors.filter((v) => !bien.has(v.id)).length;
+    const quoi = !bien.size ? "Plan rempli."
+      : r.mode === "doux" ? `Personne n’a changé de place${nouvCases ? ` ; ${nouvCases} nouveau(x) casé(s) dans l’espace libre` : ""}.`
+      : r.mode === "partiel" ? `Réajusté seulement dans : ${r.liberes.join(", ")}. ${deplaces.length} véhicule(s) pas encore rentré(s) changent de place (contour orange).`
+      : `Tout réorganisé : ${deplaces.length} véhicule(s) pas encore rentré(s) changent de place (contour orange).`;
+    const manque = dehors.length ? ` ${dehors.length} sans place (${dehors.filter((v) => v.paye === false).length} pas payés) : ils sont à droite du plan et comptent dans « à corriger ».` : "";
+    setMessage({ ok: !dehors.length, texte: `${r.rapport.places} sur ${r.rapport.total} placés${faits.length ? `, dont ${faits.length} déjà rentrés (jamais bougés)` : ""}. ${quoi}${manque} Ctrl+Z pour revenir en arrière.` });
   };
-  // Flotte inventée pour voir l'optimiseur travailler avant d'avoir la vraie liste
-  const essaiFictif = (n: number) => {
-    const t: [string, number, () => { l: number; w: number; h: number }][] = [
-      ["Roulotte", 0.45, () => ({ l: au(18, 38), w: 8, h: au(10, 11.5) })],
-      ["Sellette", 0.2, () => ({ l: au(28, 42), w: 8.5, h: au(12.5, 13.4) })],
-      ["Motorisé", 0.1, () => ({ l: au(24, 40), w: 8.5, h: au(11, 12.5) })],
-      ["Bateau", 0.1, () => ({ l: au(16, 26), w: au(7.5, 8.5), h: au(7, 9) })],
-      ["Auto", 0.1, () => ({ l: au(15, 20), w: au(6, 7), h: au(5, 6.5) })],
-      ["Moto", 0.05, () => ({ l: au(7, 9), w: au(3, 5.5), h: 4.5 })],
-    ];
-    const flotte = Array.from({ length: n }, (_, i): Objet => {
-      let r = Math.random(), k = t[0];
-      for (const x of t) { if (r < x[1]) { k = x; break; } r -= x[1]; }
-      return { id: uid(), type: "vehicule", nom: `ESSAI ${k[0]} ${i + 1}`, x: 0, y: 0, ...k[2]() };
-    });
-    toutOptimiser(flotte);
+  // Scénario d'essai en 3 étapes
+  const essaiEtape1 = () => lancer("tout", flotteEssai(170, true), true);
+  const essaiEtape2 = () => {
+    // Les 2 véhicules du fond de chaque voie sont rentrés pour vrai
+    const pos = positions(objets);
+    changer((os) => os.map((o) => (o.type === "vehicule" && (pos.get(o.id)?.rang ?? 99) <= 2 ? { ...o, fait: true } : o)));
+    setBouges(new Set());
+    setMessage({ ok: true, texte: `${[...pos.values()].filter((p) => p.rang <= 2).length} véhicules marqués « rentrés » (les 2 du fond de chaque voie). Ils ne bougeront plus.` });
   };
-  const effacerEssai = () => changer((os) => os.filter((o) => !(o.type === "vehicule" && o.nom.startsWith("ESSAI "))));
+  const essaiEtape3 = () => lancer("ajuster", flotteEssai(8, false, objets.filter((o) => o.nom.startsWith("ESSAI pas payé")).length + 1));
+  const effacerEssai = () => { changer((os) => os.filter((o) => !(o.type === "vehicule" && o.nom.startsWith("ESSAI ")))); setRapport(null); setBouges(new Set()); setMessage(null); };
   const demandesLibres = demandes.filter((d) => !objets.some((o) => o.demandeId === d.id));
 
   // ---------- Enregistrer / exporter ----------
@@ -344,6 +399,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       else if (!ctrl && e.key.toLowerCase() === "z" && peutModifier) setOutil("interdit");
       else if (!ctrl && e.key.toLowerCase() === "h" && peutModifier) setOutil("plafond");
       else if (!ctrl && e.key.toLowerCase() === "p" && peutModifier) setOutil("poteau");
+      else if (!ctrl && e.key.toLowerCase() === "s" && peutModifier) setOutil("secteur");
       else if (!ctrl && e.key.toLowerCase() === "m") { setOutil("mesure"); setMesure([]); }
       else if (!ctrl && e.key.toLowerCase() === "f") toutVoir();
     };
@@ -382,7 +438,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       const o: Objet = { id: uid(), type: "poteau", nom: `Poteau ${objets.filter((x) => x.type === "poteau").length + 1}`, x: arrondi(q.x - c / 2), y: arrondi(q.y - c / 2), l: c, w: c, h: 0 };
       changer((os) => [...os, o]); setSelection([o.id]); return;   // l'outil reste actif pour en poser plusieurs
     }
-    if ((outil === "batiment" || outil === "vehicule" || outil === "interdit" || outil === "plafond") && peutModifier) {
+    if ((outil === "batiment" || outil === "vehicule" || outil === "interdit" || outil === "plafond" || outil === "secteur") && peutModifier) {
       const { x, y } = caserPoint(p); const q = { x, y };
       setGlisse({ mode: "dessin", depart: q, fin: q }); return;
     }
@@ -454,7 +510,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       const a = glisse.depart, { x: bx, y: by } = caserPoint(p), b = { x: bx, y: by };
       let l = Math.abs(b.x - a.x), w = Math.abs(b.y - a.y);
       let x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
-      const type = outil as "batiment" | "vehicule" | "interdit" | "plafond";
+      const type = outil as "batiment" | "vehicule" | "interdit" | "plafond" | "secteur";
       if (l < 1 || w < 1) { // simple clic : taille par défaut
         [l, w] = type === "vehicule" ? [VEHICULE_DEFAUT.l, VEHICULE_DEFAUT.w] : type === "batiment" ? [40, 100] : [10, 10];
         x = a.x; y = a.y;
@@ -464,6 +520,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
         type === "vehicule" ? { id: uid(), type, nom: `Véhicule ${n}`, x, y, l, w, h: VEHICULE_DEFAUT.h }
         : type === "batiment" ? { id: uid(), type, nom: `Bâtiment ${n}`, x, y, l, w, h: 14, faite: 20 }
         : type === "interdit" ? { id: uid(), type, nom: `Zone interdite ${n}`, x, y, l, w, h: 0 }
+        : type === "secteur" ? { id: uid(), type, nom: `Secteur ${n}`, x, y, l, w, h: 0, sens: l >= w ? "x" : "y", fond: "debut" }
         : { id: uid(), type, nom: `Plafond bas ${n}`, x, y, l, w, h: 10 };
       changer((os) => [...os, o]); setSelection([o.id]); setOutil("choisir");
     } else if (glisse?.mode === "boite") {
@@ -512,6 +569,24 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   const batiments = objets.filter((o) => o.type === "batiment");
   const zones = objets.filter((o) => o.type === "interdit" || o.type === "plafond");
   const poteaux = objets.filter((o) => o.type === "poteau");
+  const secteurs = objets.filter((o) => o.type === "secteur");
+  const pos = positions(objets);
+  // FOND et PORTE écrits dans le bâtiment ou le secteur, selon son sens
+  const marqueurs = (o: Objet, couleur: string) => {
+    const sens = sensDe(o), fin = fondDe(o) === "fin";
+    if ((sens === "x" ? o.l : o.w) * z < 120 || (sens === "x" ? o.w : o.l) * z < 60) return null;   // assez zoomé seulement
+    const fs = t(10), m = t(4);
+    const deb = sens === "x" ? { x: o.x + m, y: o.y + o.w / 2, a: "start" } : { x: o.x + o.l / 2, y: o.y + m + fs, a: "middle" };
+    const fi = sens === "x" ? { x: o.x + o.l - m, y: o.y + o.w / 2, a: "end" } : { x: o.x + o.l / 2, y: o.y + o.w - m, a: "middle" };
+    const [f, p] = fin ? [fi, deb] : [deb, fi];
+    const fleche = sens === "x" ? (fin ? "◂" : "▸") : (fin ? "▴" : "▾");
+    return (
+      <g pointerEvents="none" fontSize={fs} fontWeight={800} fill={couleur} fillOpacity={0.75} dominantBaseline="middle">
+        <text x={f.x} y={f.y} textAnchor={f.a as "start"}>FOND {fleche}</text>
+        <text x={p.x} y={p.y} textAnchor={p.a as "start"}>{fleche} PORTE</text>
+      </g>
+    );
+  };
   const nbProblemes = problemes.size;
 
   return (
@@ -534,6 +609,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
           {peutModifier && <button type="button" className={bouton(outil === "interdit")} onClick={() => setOutil("interdit")} title="Zone où on ne met pas de véhicule (Z)">⊘ Zone interdite</button>}
           {peutModifier && <button type="button" className={bouton(outil === "plafond")} onClick={() => setOutil("plafond")} title="Zone où le plafond est plus bas (H)">⤓ Plafond bas</button>}
           {peutModifier && <button type="button" className={bouton(outil === "poteau")} onClick={() => setOutil("poteau")} title="Poser des poteaux, un clic chacun (P)">▪ Poteau</button>}
+          {peutModifier && <button type="button" className={bouton(outil === "secteur")} onClick={() => setOutil("secteur")} title="Partie d’un bâtiment remplie dans son propre sens (S)">▤ Secteur (sens)</button>}
           <button type="button" className={bouton(outil === "mesure")} onClick={() => { setOutil("mesure"); setMesure([]); }} title="Mesurer (M)">↔ Mesurer</button>
           <span className="mx-1 h-7 w-px bg-encre/30" />
           <button type="button" className={bouton()} onClick={annuler} title="Annuler (Ctrl+Z)">↶</button>
@@ -617,6 +693,18 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
                     </g>
                   );
                 })}
+                {batiments.filter((b) => b.nom !== "Aréna" && !secteurs.some((s) => batimentDe(s, objets)?.id === b.id)).map((b) => <g key={`m${b.id}`}>{marqueurs(b, "#8A7A5C")}</g>)}
+                {secteurs.map((o) => {
+                  const choisi = selection.includes(o.id);
+                  return (
+                    <g key={o.id} data-id={o.id} className="cursor-move">
+                      <title>{o.nom} : voies {sensDe(o) === "x" ? "est-ouest" : "nord-sud"}</title>
+                      <rect x={o.x} y={o.y} width={o.l} height={o.w} fill="#8A9A4B" fillOpacity={0.08} stroke={choisi ? "#8E2A1E" : "#5E6B2E"} strokeWidth={t(choisi ? 2.5 : 1.5)} strokeDasharray={`${t(10)} ${t(4)} ${t(2)} ${t(4)}`} />
+                      {marqueurs(o, "#5E6B2E")}
+                      {o.w * z > 30 && <text x={o.x + t(4)} y={o.y + t(12)} fontSize={t(11)} fontWeight={700} fill="#5E6B2E" pointerEvents="none">▤ {o.nom}</text>}
+                    </g>
+                  );
+                })}
                 {zones.map((o) => {
                   const choisi = selection.includes(o.id), interdit = o.type === "interdit";
                   return (
@@ -639,12 +727,14 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
                   );
                 })}
                 {vehicules.map((o) => {
-                  const choisi = selection.includes(o.id), pb = problemes.has(o.id);
+                  const choisi = selection.includes(o.id), pb = problemes.has(o.id), bouge = bouges.has(o.id);
+                  const fond = pb ? "#E9B8AC" : o.fait ? "#8DB39C" : o.paye === false ? "#F6E3B0" : "#B9D3DA";
+                  const p = pos.get(o.id);
                   return (
                     <g key={o.id} data-id={o.id} className="cursor-move">
-                      <title>{o.nom}{o.note ? ` (${o.note})` : ""} · {piedsPouces(o.l)} × {piedsPouces(o.w)} × {piedsPouces(o.h)}{pb ? `\n⚠ ${problemes.get(o.id)!.join("\n⚠ ")}` : ""}</title>
-                      <rect x={o.x} y={o.y} width={o.l} height={o.w} fill={pb ? "#E9B8AC" : "#B9D3DA"} stroke={choisi ? "#8E2A1E" : pb ? "#B4432F" : "#2F5C68"} strokeWidth={t(choisi ? 2.5 : 1.2)} />
-                      {o.w * z > 10 && <text x={o.x + o.l / 2} y={o.y + o.w / 2} fontSize={Math.min(o.w * 0.45, t(12))} textAnchor="middle" dominantBaseline="middle" fill="#1E140D" pointerEvents="none">{o.nom.length * Math.min(o.w * 0.45, t(12)) * 0.55 > o.l ? o.nom.slice(0, Math.max(3, Math.floor(o.l / (Math.min(o.w * 0.45, t(12)) * 0.55)))) + "…" : o.nom}</text>}
+                      <title>{o.nom}{o.note ? ` (${o.note})` : ""} · {piedsPouces(o.l)} × {piedsPouces(o.w)} × {piedsPouces(o.h)}{p ? `\n${p.batiment.nom} · voie ${p.voie} · ${p.rang}e du fond` : ""}{o.fait ? "\n✓ Rentré (ne bouge plus)" : ""}{o.paye === false ? "\nPas encore payé" : ""}{bouge ? "\n↻ Changé de place au dernier calcul" : ""}{pb ? `\n⚠ ${problemes.get(o.id)!.join("\n⚠ ")}` : ""}</title>
+                      <rect x={o.x} y={o.y} width={o.l} height={o.w} fill={fond} stroke={choisi ? "#8E2A1E" : pb ? "#B4432F" : bouge ? "#C8622A" : o.fait ? "#2F5A3C" : "#2F5C68"} strokeWidth={t(choisi || bouge ? 2.5 : 1.2)} strokeDasharray={o.paye === false ? `${t(4)} ${t(2)}` : undefined} />
+                      {o.w * z > 10 && <text x={o.x + o.l / 2} y={o.y + o.w / 2} fontSize={Math.min(o.w * 0.45, t(12))} textAnchor="middle" dominantBaseline="middle" fill="#1E140D" pointerEvents="none">{o.fait ? "✓ " : ""}{o.nom.length * Math.min(o.w * 0.45, t(12)) * 0.55 > o.l ? o.nom.slice(0, Math.max(3, Math.floor(o.l / (Math.min(o.w * 0.45, t(12)) * 0.55)))) + "…" : o.nom}</text>}
                     </g>
                   );
                 })}
@@ -711,10 +801,14 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
             <li><b>Flèches</b> : 1 pi · <b>Maj + flèches</b> : 10 pi · <b>Alt + flèches</b> : 1 po</li>
             <li><b>R</b> : pivoter 90° · <b>Ctrl+D</b> : dupliquer · <b>Suppr</b> : effacer</li>
             <li><b>Ctrl+Z / Ctrl+Y</b> : annuler / refaire · <b>Échap</b> : désélectionner</li>
-            <li><b>V</b> choisir · <b>B</b> bâtiment · <b>T</b> véhicule · <b>Z</b> zone interdite · <b>H</b> plafond bas · <b>P</b> poteau · <b>M</b> mesurer</li>
+            <li><b>V</b> choisir · <b>B</b> bâtiment · <b>T</b> véhicule · <b>Z</b> zone interdite · <b>H</b> plafond bas · <b>P</b> poteau · <b>S</b> secteur · <b>M</b> mesurer</li>
             <li>Bâtiment ou véhicule : <b>cliquer-glisser</b> pour dessiner, ou <b>un clic</b> pour la taille par défaut</li>
           </ul>
         </details>
+        <ListeParBatiment objets={objets} pos={pos} bouges={bouges} problemes={problemes} modifiable={peutModifier}
+          basculer={(id, fait) => changer((os) => os.map((o) => (o.id === id ? { ...o, fait } : o)))}
+          voir={(o) => { setSelection([o.id]); zoomerSur(o); svgRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }); }}
+          telecharger={telecharger} />
       </div>
 
       {/* Panneau de droite */}
@@ -722,15 +816,27 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
 
         <section className="border-[3px] border-encre bg-[#FBF6EC] p-3">
           <h2 className="font-etiquette font-extrabold text-[18px]">Remplir automatiquement</h2>
-          <p className="text-[13px] text-gris-brun mb-2">Replace <b>tous</b> les véhicules du plan et les demandes en attente, en voies collées au long des bâtiments (pas d’allée), du fond vers l’avant. Évite les poteaux, zones interdites et plafonds trop bas. Ensuite, déplace ou échange des véhicules pour en caser plus et regrouper les restes en grands trous. Jamais dans l’aréna.</p>
+          <p className="text-[13px] text-gris-brun mb-2">Voies collées dans le <b>sens</b> de chaque bâtiment ou secteur (pas d’allée), du <b>fond</b> vers la porte. Évite poteaux, zones interdites et plafonds trop bas. Les payés passent avant les pas payés. Les véhicules <b>rentrés</b> (✓) ne bougent jamais. Jamais dans l’aréna.</p>
           {peutModifier && (
             <div className="grid gap-1.5">
-              <button type="button" className={`${bouton()} w-full`} onClick={() => toutOptimiser()}>Remplir et optimiser</button>
-              <div className="flex flex-wrap gap-1.5">
-                <button type="button" className={bouton()} onClick={() => essaiFictif(190)} title="Ajoute 190 véhicules inventés (nommés ESSAI) et remplit">Essai : 190 fictifs</button>
-                <button type="button" className={bouton()} onClick={() => essaiFictif(240)} title="Plus que la place disponible, pour voir le débordement">Essai : 240</button>
-                {objets.some((o) => o.nom.startsWith("ESSAI ")) && <button type="button" className="min-h-[36px] px-2.5 border-2 border-rouge text-rouge bg-white font-etiquette font-bold text-[14px]" onClick={effacerEssai}>Effacer l’essai</button>}
-              </div>
+              <label className="flex items-center justify-between gap-2 text-[14px]">Jeu par véhicule (mesures incertaines)
+                <select value={marge} onChange={(e) => setMarge(Number(e.target.value))} className="border-2 border-encre bg-white min-h-[36px] px-1">
+                  <option value={0}>aucun</option><option value={0.5}>6 po</option><option value={1}>1 pi</option><option value={2}>2 pi</option><option value={3}>3 pi</option>
+                </select>
+              </label>
+              <button type="button" className={`${bouton()} w-full`} onClick={() => lancer("ajuster")} title="Garde les places déjà données si possible ; sinon réajuste le moins de bâtiments possible">Ajuster (garder les places)</button>
+              <button type="button" className={`${bouton()} w-full`} onClick={() => lancer("tout")} title="Recalcule tout ce qui n’est pas encore rentré">Tout réorganiser</button>
+              <fieldset className="mt-1 border-2 border-encre/30 p-2">
+                <legend className="px-1 font-etiquette font-bold text-[14px]">Essai avec des véhicules inventés</legend>
+                <div className="grid gap-1.5">
+                  <button type="button" className={bouton()} onClick={essaiEtape1}>1. Recevoir 170 demandes payées</button>
+                  <button type="button" className={bouton()} onClick={essaiEtape2}>2. Les 2 du fond de chaque voie sont rentrés</button>
+                  <button type="button" className={bouton()} onClick={essaiEtape3}>3. 8 nouvelles demandes pas payées</button>
+                  {objets.some((o) => o.nom.startsWith("ESSAI ")) && <button type="button" className="min-h-[36px] px-2.5 border-2 border-rouge text-rouge bg-white font-etiquette font-bold text-[14px]" onClick={effacerEssai}>Effacer l’essai</button>}
+                </div>
+                <p className="mt-1 text-[12px] text-gris-brun">Ne pas enregistrer le plan avec les véhicules ESSAI.</p>
+              </fieldset>
+              <p className="text-[12px] text-gris-brun">Couleurs : <span className="bg-[#B9D3DA] px-1">payé</span> <span className="border border-dashed border-encre bg-[#F6E3B0] px-1">pas payé</span> <span className="bg-[#8DB39C] px-1">✓ rentré</span> <span className="border-2 border-rouille px-1">changé de place</span></p>
             </div>
           )}
           {rapport && (
@@ -818,6 +924,27 @@ function Proprietes({ o, modifiable, majObjet, problemes, ajouter }: { o: Objet;
         {(o.type === "batiment" || o.type === "vehicule" || o.type === "plafond") && <Mesure key={`${o.id}-5002-${o.h}`} etiquette={o.type === "vehicule" ? "Hauteur" : "Hauteur libre"} valeur={o.h} min={0.5} modifiable={modifiable} surChange={(v) => v != null && majObjet(o.id, { h: v })} />}
         {o.type === "batiment" && <Mesure key={`${o.id}-9340-${o.faite ?? null}`} etiquette="Faîte (vide = plat)" valeur={o.faite ?? null} min={0} modifiable={modifiable} vide surChange={(v) => majObjet(o.id, { faite: v })} />}
       </div>
+      {(o.type === "batiment" || o.type === "secteur") && (
+        <>
+          <label className="w-[150px]"><span className={etiq}>Sens des voies</span>
+            <select value={sensDe(o)} disabled={!modifiable} onChange={(e) => majObjet(o.id, { sens: e.target.value as "x" | "y" })} className={champ}>
+              <option value="x">⟷ est-ouest</option><option value="y">↕ nord-sud</option>
+            </select>
+          </label>
+          <label className="w-[150px]"><span className={etiq}>Fond (porte en face)</span>
+            <select value={fondDe(o)} disabled={!modifiable} onChange={(e) => majObjet(o.id, { fond: e.target.value as "debut" | "fin" })} className={champ}>
+              {sensDe(o) === "x" ? <><option value="debut">à l’ouest</option><option value="fin">à l’est</option></> : <><option value="debut">au nord</option><option value="fin">au sud</option></>}
+            </select>
+          </label>
+        </>
+      )}
+      {o.type === "secteur" && <p className="basis-full text-[13px] text-gris-brun">Un bâtiment qui a des secteurs est rempli secteur par secteur, chacun dans son sens. Ce qui n’est dans aucun secteur reste vide.</p>}
+      {o.type === "vehicule" && (
+        <div className="flex flex-wrap items-center gap-3 self-center text-[14px]">
+          <label className="inline-flex items-center gap-1"><input type="checkbox" checked={!!o.fait} disabled={!modifiable} onChange={(e) => majObjet(o.id, { fait: e.target.checked })} /> Rentré (ne bouge plus)</label>
+          <label className="inline-flex items-center gap-1"><input type="checkbox" checked={o.paye !== false} disabled={!modifiable} onChange={(e) => majObjet(o.id, { paye: e.target.checked })} /> Payé</label>
+        </div>
+      )}
       {o.type === "interdit" && <p className="basis-full text-[13px] text-gris-brun">Aucun véhicule ne peut être placé ici (allée, porte, panneau électrique…).</p>}
       {o.type === "plafond" && <p className="basis-full text-[13px] text-gris-brun">Seuls les véhicules plus bas que cette hauteur (moins ½ po) peuvent aller dessous.</p>}
       {o.type === "poteau" && modifiable && <Repeter o={o} ajouter={ajouter} />}
@@ -877,5 +1004,79 @@ function Repeter({ o, ajouter }: { o: Objet; ajouter: (os: Objet[]) => void }) {
       </div>
       <button type="button" onClick={faire} className="mt-2 w-full min-h-[36px] border-2 border-encre bg-white font-etiquette font-bold text-[14px] hover:bg-kraft">Créer les copies</button>
     </fieldset>
+  );
+}
+
+/** Liste à suivre sur le terrain : bâtiment par bâtiment, voie par voie, du fond vers la porte. Cocher = rentré (barré). */
+function ListeParBatiment({ objets, pos, bouges, problemes, modifiable, basculer, voir, telecharger }: {
+  objets: Objet[]; pos: Map<string, Position>; bouges: Set<string>; problemes: Map<string, string[]>; modifiable: boolean;
+  basculer: (id: string, fait: boolean) => void; voir: (o: Objet) => void; telecharger: (nom: string, contenu: string, type: string) => void;
+}) {
+  const vehicules = objets.filter((o) => o.type === "vehicule");
+  if (!vehicules.length) return null;
+  const batiments = objets.filter((o) => o.type === "batiment" && vehicules.some((v) => pos.get(v.id)?.batiment.id === o.id))
+    .sort((a, b) => a.nom.localeCompare(b.nom, "fr", { numeric: true }));
+  const dehors = vehicules.filter((v) => !pos.has(v.id));
+  const lignes = (b: Objet) => vehicules.filter((v) => pos.get(v.id)?.batiment.id === b.id).sort((a, c) => {
+    const p = pos.get(a.id)!, q = pos.get(c.id)!;
+    return p.aire.nom.localeCompare(q.aire.nom) || p.voie - q.voie || p.rang - q.rang;
+  });
+  const csv = () => {
+    const echap = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+    const rangées = [["Bâtiment", "Secteur", "Voie", "Rang (1 = fond)", "Véhicule", "Longueur", "Largeur", "Hauteur", "Payé", "Rentré", "Note"]];
+    for (const b of batiments) for (const v of lignes(b)) {
+      const p = pos.get(v.id)!;
+      rangées.push([b.nom, p.aire.id === b.id ? "" : p.aire.nom, String(p.voie), String(p.rang), v.nom, piedsPouces(Math.max(v.l, v.w)), piedsPouces(Math.min(v.l, v.w)), piedsPouces(v.h), v.paye === false ? "non" : "oui", v.fait ? "oui" : "", v.note ?? ""]);
+    }
+    for (const v of dehors) rangées.push(["SANS PLACE", "", "", "", v.nom, piedsPouces(Math.max(v.l, v.w)), piedsPouces(Math.min(v.l, v.w)), piedsPouces(v.h), v.paye === false ? "non" : "oui", "", v.note ?? ""]);
+    telecharger("liste-remisage.csv", "\uFEFF" + rangées.map((r) => r.map(echap).join(";")).join("\r\n"), "text/csv");
+  };
+  const faits = vehicules.filter((v) => v.fait).length;
+  return (
+    <section className="mt-4 border-[3px] border-encre bg-[#FBF6EC] p-3" aria-label="Liste par bâtiment">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="font-etiquette font-extrabold text-[20px]">Liste par bâtiment</h2>
+        <p className="text-[14px]"><b>{faits}</b> rentrés sur <b>{vehicules.length}</b> · cochez quand le véhicule est à sa place pour vrai : la ligne est barrée et le calcul ne le bougera plus.</p>
+        <button type="button" onClick={csv} className="min-h-[36px] px-2.5 border-2 border-encre bg-white font-etiquette font-bold text-[14px] hover:bg-kraft">Télécharger pour Excel</button>
+      </div>
+      <div className="mt-2 grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
+        {batiments.map((b) => {
+          const ls = lignes(b);
+          const n = ls.filter((v) => v.fait).length;
+          return (
+            <details key={b.id} open className="border-2 border-encre bg-white">
+              <summary className="cursor-pointer bg-kraft px-2 py-1 font-etiquette font-bold text-[15px]">
+                {b.nom} · {ls.length} véhicule(s) · {n} rentré(s) · voies {sensDe(b) === "x" ? "⟷" : "↕"}, fond {sensDe(b) === "x" ? (fondDe(b) === "fin" ? "à l’est" : "à l’ouest") : (fondDe(b) === "fin" ? "au sud" : "au nord")}
+              </summary>
+              <table className="w-full text-[13px]">
+                <thead><tr className="text-left font-etiquette uppercase text-[11px] text-gris-brun"><th className="px-1.5">✓</th><th className="px-1">Voie</th><th className="px-1">Rang</th><th className="px-1">Véhicule</th><th className="px-1">Long.</th><th className="px-1"></th></tr></thead>
+                <tbody>
+                  {ls.map((v, i) => {
+                    const p = pos.get(v.id)!;
+                    const nouvelleVoie = i === 0 || pos.get(ls[i - 1].id)!.voie !== p.voie || pos.get(ls[i - 1].id)!.aire.id !== p.aire.id;
+                    return (
+                      <tr key={v.id} className={`${nouvelleVoie ? "border-t-2 border-encre/20" : ""} ${v.fait ? "text-gris-brun line-through" : ""} ${bouges.has(v.id) ? "bg-[#FBE3D3]" : ""}`}>
+                        <td className="px-1.5"><input type="checkbox" checked={!!v.fait} disabled={!modifiable} onChange={(e) => basculer(v.id, e.target.checked)} aria-label={`${v.nom} rentré`} /></td>
+                        <td className="px-1">{p.aire.id === b.id ? "" : `${p.aire.nom} · `}{p.voie}</td>
+                        <td className="px-1">{p.rang}{p.rang === 1 ? " (fond)" : ""}</td>
+                        <td className="px-1"><button type="button" onClick={() => voir(v)} className="text-left underline decoration-dotted hover:text-rouge">{v.nom}</button></td>
+                        <td className="px-1 whitespace-nowrap">{piedsPouces(Math.max(v.l, v.w))}</td>
+                        <td className="px-1 whitespace-nowrap no-underline">{v.paye === false && <span className="border border-dashed border-encre bg-[#F6E3B0] px-1 text-[11px]">pas payé</span>} {bouges.has(v.id) && <span className="text-[11px] text-rouille font-bold">↻ déplacé</span>} {problemes.has(v.id) && <span className="text-[11px] text-rouge font-bold">⚠</span>}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </details>
+          );
+        })}
+        {!!dehors.length && (
+          <div className="border-2 border-rouge bg-white p-2 text-[13px]">
+            <b className="text-rouge">Sans place ({dehors.length})</b>
+            <ul className="mt-1">{dehors.map((v) => <li key={v.id}>{v.nom} · {piedsPouces(Math.max(v.l, v.w))}{v.paye === false ? " · pas payé" : ""}</li>)}</ul>
+          </div>
+        )}
+      </div>
+    </section>
   );
 }
