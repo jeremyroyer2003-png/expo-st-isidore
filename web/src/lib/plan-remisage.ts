@@ -97,6 +97,27 @@ export function batimentDe(v: Objet, objets: Objet[]): Objet | undefined {
   return objets.find((b) => b.type === "batiment" && cx >= b.x && cx <= b.x + b.l && cy >= b.y && cy <= b.y + b.w);
 }
 
+/**
+ * Surface où l'on peut mettre des véhicules dans un bâtiment (pi²) : le bâtiment moins les zones interdites
+ * et les poteaux, sans compter deux fois les morceaux qui se chevauchent.
+ */
+export function surfaceUtile(b: Objet, objets: Objet[]): number {
+  const bloques = objets.filter((o) => o.type === "interdit" || o.type === "poteau").map((o) => {
+    const x0 = Math.max(o.x, b.x), y0 = Math.max(o.y, b.y), x1 = Math.min(o.x + o.l, b.x + b.l), y1 = Math.min(o.y + o.w, b.y + b.w);
+    return x1 > x0 && y1 > y0 ? { x0, y0, x1, y1 } : null;
+  }).filter((r): r is { x0: number; y0: number; x1: number; y1: number } => r !== null);
+  if (!bloques.length) return b.l * b.w;
+  // Union des rectangles : grille formée par tous leurs bords, on additionne les cases couvertes
+  const xs = [...new Set(bloques.flatMap((r) => [r.x0, r.x1]))].sort((p, q) => p - q);
+  const ys = [...new Set(bloques.flatMap((r) => [r.y0, r.y1]))].sort((p, q) => p - q);
+  let couvert = 0;
+  for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < ys.length - 1; j++) {
+    const cx = (xs[i] + xs[i + 1]) / 2, cy = (ys[j] + ys[j + 1]) / 2;
+    if (bloques.some((r) => cx > r.x0 && cx < r.x1 && cy > r.y0 && cy < r.y1)) couvert += (xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j]);
+  }
+  return Math.max(0, b.l * b.w - couvert);
+}
+
 /** Problèmes de chaque véhicule : hors bâtiment, trop près d'un mur, trop haut, chevauchement. */
 export function verifier(objets: Objet[]): Map<string, string[]> {
   const pb = new Map<string, string[]>();

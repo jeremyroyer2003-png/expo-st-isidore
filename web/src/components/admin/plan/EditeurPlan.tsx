@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { enregistrerPlan } from "@/actions/admin/plan";
 import {
-  batimentDe, DEGAGEMENT, fondDe, lirePieds, PLAN_DEPART, piedsPouces, premierePlace, sensDe, verifier, versDxf,
+  batimentDe, DEGAGEMENT, fondDe, lirePieds, PLAN_DEPART, piedsPouces, premierePlace, sensDe, surfaceUtile, verifier, versDxf,
   type Objet, type Plan,
 } from "@/lib/plan-remisage";
 import Vue3D from "./Vue3D";
@@ -821,7 +821,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
             <li>Bâtiment ou véhicule : <b>cliquer-glisser</b> pour dessiner, ou <b>un clic</b> pour la taille par défaut</li>
           </ul>
         </details>
-        <ListeParBatiment objets={objets} pos={pos} bouges={bouges} problemes={problemes} modifiable={peutModifier}
+        <ListeParBatiment objets={objets} pos={pos} bouges={bouges} problemes={problemes} modifiable={peutModifier} selection={selection}
           basculer={(id, fait) => changer((os) => os.map((o) => (o.id === id ? { ...o, fait } : o)))}
           voir={(o) => { setSelection([o.id]); zoomerSur(o); svgRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }); }}
           telecharger={telecharger} />
@@ -893,12 +893,13 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
           <ul className="grid gap-1 text-[14px]">
             {batiments.map((b) => {
               const dedans = vehicules.filter((v) => batimentDe(v, objets)?.id === b.id);
-              const occ = dedans.reduce((s, v) => s + v.l * v.w, 0) / (b.l * b.w);
+              const utile = surfaceUtile(b, objets);
+              const occ = utile > 0 ? dedans.reduce((s, v) => s + v.l * v.w, 0) / utile : 0;
               return (
                 <li key={b.id}>
                   <button type="button" className="flex w-full items-center justify-between gap-2 px-1.5 py-1 text-left hover:bg-kraft" onClick={() => { setSelection([b.id]); zoomerSur(b); }}>
                     <span><b>{b.nom}</b> <span className="text-gris-brun">{piedsPouces(b.l)} × {piedsPouces(b.w)}</span></span>
-                    <span className="text-[13px]">{dedans.length} · {Math.round(occ * 100)} %</span>
+                    <span className="text-[13px]" title={`${Math.round(utile)} pi² utilisables (zones interdites et poteaux retirés)`}>{utile > 0 ? `${dedans.length} · ${Math.round(occ * 100)} %` : "interdit"}</span>
                   </button>
                 </li>
               );
@@ -1028,8 +1029,8 @@ function Repeter({ o, ajouter }: { o: Objet; ajouter: (os: Objet[]) => void }) {
 }
 
 /** Liste à suivre sur le terrain : bâtiment par bâtiment, voie par voie, du fond vers la porte. Cocher = rentré (barré). */
-function ListeParBatiment({ objets, pos, bouges, problemes, modifiable, basculer, voir, telecharger }: {
-  objets: Objet[]; pos: Map<string, Position>; bouges: Set<string>; problemes: Map<string, string[]>; modifiable: boolean;
+function ListeParBatiment({ objets, pos, bouges, problemes, modifiable, selection, basculer, voir, telecharger }: {
+  objets: Objet[]; pos: Map<string, Position>; bouges: Set<string>; problemes: Map<string, string[]>; modifiable: boolean; selection: string[];
   basculer: (id: string, fait: boolean) => void; voir: (o: Objet) => void; telecharger: (nom: string, contenu: string, type: string) => void;
 }) {
   const vehicules = objets.filter((o) => o.type === "vehicule");
@@ -1066,7 +1067,7 @@ function ListeParBatiment({ objets, pos, bouges, problemes, modifiable, basculer
           return (
             <details key={b.id} open className="border-2 border-encre bg-white">
               <summary className="cursor-pointer bg-kraft px-2 py-1 font-etiquette font-bold text-[15px]">
-                {b.nom} · {ls.length} véhicule(s) · {n} rentré(s) · voies {sensDe(b) === "x" ? "⟷" : "↕"}, fond {sensDe(b) === "x" ? (fondDe(b) === "fin" ? "à l’est" : "à l’ouest") : (fondDe(b) === "fin" ? "au sud" : "au nord")}
+                {b.nom} · {ls.length} véhicule(s) · {surfaceUtile(b, objets) > 0 ? Math.round(ls.reduce((t, v) => t + v.l * v.w, 0) / surfaceUtile(b, objets) * 100) : 0} % rempli · {n} rentré(s) · voies {sensDe(b) === "x" ? "⟷" : "↕"}, fond {sensDe(b) === "x" ? (fondDe(b) === "fin" ? "à l’est" : "à l’ouest") : (fondDe(b) === "fin" ? "au sud" : "au nord")}
               </summary>
               <table className="w-full text-[13px]">
                 <thead><tr className="text-left font-etiquette uppercase text-[11px] text-gris-brun"><th className="px-1.5">✓</th><th className="px-1">Voie</th><th className="px-1">Rang</th><th className="px-1">Véhicule</th><th className="px-1">Long.</th><th className="px-1"></th></tr></thead>
@@ -1075,7 +1076,7 @@ function ListeParBatiment({ objets, pos, bouges, problemes, modifiable, basculer
                     const p = pos.get(v.id)!;
                     const nouvelleVoie = i === 0 || pos.get(ls[i - 1].id)!.voie !== p.voie || pos.get(ls[i - 1].id)!.aire.id !== p.aire.id;
                     return (
-                      <tr key={v.id} className={`${nouvelleVoie ? "border-t-2 border-encre/20" : ""} ${v.fait ? "text-gris-brun line-through" : ""} ${bouges.has(v.id) ? "bg-[#FBE3D3]" : ""}`}>
+                      <tr key={v.id} data-ligne={v.id} className={`${nouvelleVoie ? "border-t-2 border-encre/20" : ""} ${v.fait ? "text-gris-brun line-through" : ""} ${selection.includes(v.id) ? "bg-moutarde/60 outline outline-2 -outline-offset-2 outline-rouge" : bouges.has(v.id) ? "bg-[#FBE3D3]" : ""}`}>
                         <td className="px-1.5"><input type="checkbox" checked={!!v.fait} disabled={!modifiable} onChange={(e) => basculer(v.id, e.target.checked)} aria-label={`${v.nom} rentré`} /></td>
                         <td className="px-1">{p.aire.id === b.id ? "" : `${p.aire.nom} · `}{p.voie}</td>
                         <td className="px-1">{p.rang}{p.rang === 1 ? " (fond)" : ""}</td>
