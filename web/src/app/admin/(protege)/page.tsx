@@ -3,9 +3,9 @@ import AvisAppareil from "@/components/admin/AvisAppareil";
 import Exporter from "@/components/admin/Exporter";
 import FormAction from "@/components/admin/FormAction";
 import { renvoyerLien } from "@/actions/admin/gestion";
-import { lireJournal } from "@/lib/journal";
+import { lireJournalType } from "@/lib/journal";
 import { Carte, Chiffre, Statut, Tableau, Titre } from "@/components/admin/ui";
-import { droitsSection, exigerAdmin } from "@/lib/admin";
+import { clientAdmin, droitsSection, exigerAdmin, sectionsDuProfil } from "@/lib/admin";
 import { argent, dateHeure, dateLongue } from "@/lib/format";
 import { completerEmplacement, completerEmplacements } from "@/lib/kiosques";
 import { SECTIONS, type Section } from "@/lib/avis";
@@ -25,14 +25,14 @@ function age(iso: string): { texte: string; jours: number } {
 }
 
 export default async function Page() {
-  const { sb, profil } = await exigerAdmin();
+  const sb = await clientAdmin();
   const debutMois = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString();
   const maintenant = new Date().toISOString();
   const nb = { count: "exact", head: true } as const;
-  const droitsP = Promise.all([droitsSection(profil, "kiosques"), droitsSection(profil, "remisage")]);
   // Tout part en même temps : chaque aller-retour vers la base attendu l'un après l'autre se sent sur un cellulaire
-  const [mesResp, kiosques, remisages, messages, aVenir, prochaines, paiementsMois, recents, courriels] = await Promise.all([
-    sb.from("responsables_sections").select("section").eq("profil_id", profil.id).then((r) => r.data),
+  // (profil, données et historiques des rappels : une seule attente vers la base)
+  const [{ profil }, kiosques, remisages, messages, aVenir, prochaines, paiementsMois, recents, courriels, journalK, journalR] = await Promise.all([
+    exigerAdmin(),
     sb.from("demandes_kiosque").select("*, emplacements_kiosque(code)").in("statut", ["en_attente", "entente", "approuvee", "facturee"]).order("cree_le").limit(100),
     sb.from("demandes_remisage").select("id, statut, nom, type_vehicule, cree_le, maj_le").in("statut", ["en_attente", "approuvee"]).order("cree_le").limit(100),
     sb.from("messages").select("id, nom, sujet, formulaire, cree_le").eq("traite", false).order("cree_le").limit(50),
@@ -41,7 +41,10 @@ export default async function Page() {
     sb.from("paiements").select("montant_cents, rembourse_cents").in("statut", ["paye", "rembourse_partiel", "rembourse"]).gte("maj_le", debutMois),
     sb.from("paiements").select("*").order("cree_le", { ascending: false }).limit(8),
     sb.from("courriels_sortants").select("id, destinataire, sujet, statut, cree_le").order("cree_le", { ascending: false }).limit(5),
+    lireJournalType(sb, "kiosque"), lireJournalType(sb, "remisage"),
   ]);
+  const droitsP = Promise.all([droitsSection(profil, "kiosques"), droitsSection(profil, "remisage")]);
+  const mesResp = (await sectionsDuProfil(profil.id)).map((section) => ({ section }));
   const mesSections = (mesResp ?? []).map((r) => r.section as Section).filter((x) => x in SECTIONS);
   const encaisse = (paiementsMois.data ?? []).reduce((s, p) => s + p.montant_cents - p.rembourse_cents, 0);
   const NOMS = { salle: "Salle", kiosque: "Kiosque", danse: "Danse", remisage: "Remisage" } as Record<string, string>;
@@ -88,7 +91,7 @@ export default async function Page() {
     taches.push({ cle: m.id, quoi: `Message · ${m.sujet || (m.formulaire === "contact" ? "Contact" : "Exposants")}`, qui: m.nom, depuis: a.texte, href: "/admin/messages", action: "Répondre", urgent: a.jours >= 3 });
   }
   // Dernier rappel envoyé pour chaque paiement qui tarde (historique, migration 0002)
-  const journal = await lireJournal(sb, relances.map((t) => t.cle));
+  const journal = new Map([...journalK, ...journalR]);
   for (const t of relances) {
     const rappels = (journal.get(t.cle) ?? []).filter((e) => e.action === "Rappel de paiement envoyé");
     if (rappels.length && t.relance) t.relance.dernier = age(rappels[rappels.length - 1].cree_le).texte.replace("depuis", "il y a").replace("il y a hier", "hier");

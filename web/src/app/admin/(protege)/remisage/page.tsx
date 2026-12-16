@@ -6,12 +6,12 @@ import FormAction from "@/components/admin/FormAction";
 import LienPaiement from "@/components/admin/LienPaiement";
 import { approuverRemisage, refuserDemande } from "@/actions/admin/gestion";
 import { Carte, champCls, etiquetteCls, Statut, Titre } from "@/components/admin/ui";
-import { droitsSection, exigerAdmin } from "@/lib/admin";
+import { clientAdmin, droitsSection, exigerAdmin } from "@/lib/admin";
 import LectureSeuleSection from "@/components/admin/LectureSeuleSection";
 import { env } from "@/lib/env";
 import { argent, dateHeure } from "@/lib/format";
 import { choix, dansPeriode, PERIODES, trier, type Option } from "@/lib/filtres";
-import { lireJournal } from "@/lib/journal";
+import { lireJournalType } from "@/lib/journal";
 import { cheminSuivi } from "@/lib/suivi";
 
 export const metadata = { title: "Remisage d'hiver" };
@@ -23,16 +23,18 @@ const STATUTS: Option[] = [
 const TRIS: Option[] = [["a-traiter", "À traiter d'abord"], ["recent", "Plus récentes"], ["ancien", "Plus anciennes"], ["montant", "Prix de la saison"], ["nom", "Nom du client"]];
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ statut?: string; periode?: string; tri?: string; voir?: string }> }) {
-  const { sb, profil } = await exigerAdmin();
-  const params = await searchParams;
+  // Tout part en même temps : profil, données et historique (une seule attente vers la base)
+  const sb = await clientAdmin();
+  const [{ profil }, params, { data: demandes }, { data: prix }, journal] = await Promise.all([
+    exigerAdmin(), searchParams,
+    sb.from("demandes_remisage").select("*").order("cree_le", { ascending: false }).limit(500),
+    sb.from("prix").select("cle, montant_cents").in("cle", ["remisage_pied", "remisage_depot_min", "frais_annulation_remisage"]),
+    lireJournalType(sb, "remisage"),
+  ]);
   const statut = choix(params.statut ?? (params.voir === "toutes" ? "toutes" : undefined), STATUTS, "actives");
   const periode = choix(params.periode, PERIODES, "tout");
   const tri = choix(params.tri, TRIS, "a-traiter");
   const { edition, responsables } = await droitsSection(profil, "remisage");
-  const [{ data: demandes }, { data: prix }] = await Promise.all([
-    sb.from("demandes_remisage").select("*").order("cree_le", { ascending: false }).limit(500),
-    sb.from("prix").select("cle, montant_cents").in("cle", ["remisage_pied", "remisage_depot_min", "frais_annulation_remisage"]),
-  ]);
   const p = Object.fromEntries((prix ?? []).map((x) => [x.cle, x.montant_cents])) as Record<string, number>;
   const filtrees = (demandes ?? []).filter((d) =>
     (statut === "toutes" || (statut === "actives" ? ["en_attente", "approuvee", "depot_paye"].includes(d.statut) : d.statut === statut))
@@ -41,7 +43,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const liste = tri === "a-traiter"
     ? [...filtrees].sort((a, b) => (ordre[a.statut] ?? 9) - (ordre[b.statut] ?? 9))
     : trier(filtrees, tri, { date: (d) => d.maj_le ?? d.cree_le, montant: (d) => d.prix_total_cents, nom: (d) => d.nom });
-  const journal = await lireJournal(sb, liste.map((d) => d.id));
 
   return (
     <>

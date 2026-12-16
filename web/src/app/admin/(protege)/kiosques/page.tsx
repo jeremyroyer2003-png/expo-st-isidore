@@ -6,12 +6,12 @@ import FormAction from "@/components/admin/FormAction";
 import LienPaiement from "@/components/admin/LienPaiement";
 import { approuverKiosque, envoyerFacture, majEmplacement, noterEntente, refuserDemande } from "@/actions/admin/gestion";
 import { Carte, champCls, etiquetteCls, Statut, Tableau, Titre } from "@/components/admin/ui";
-import { droitsSection, exigerAdmin } from "@/lib/admin";
+import { clientAdmin, droitsSection, exigerAdmin } from "@/lib/admin";
 import LectureSeuleSection from "@/components/admin/LectureSeuleSection";
 import { env } from "@/lib/env";
 import { argent, dateHeure } from "@/lib/format";
 import { choix, dansPeriode, PERIODES, trier, type Option } from "@/lib/filtres";
-import { lireJournal } from "@/lib/journal";
+import { lireJournalType } from "@/lib/journal";
 import { cheminSuivi } from "@/lib/suivi";
 import { completerEmplacement, completerEmplacements } from "@/lib/kiosques";
 
@@ -33,27 +33,29 @@ type Demande = {
 };
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ voir?: string; statut?: string; periode?: string; tri?: string }> }) {
-  const { sb, profil } = await exigerAdmin();
-  const params = await searchParams;
+  const sb = await clientAdmin();
+  const [{ profil }, params, { data: demandes }, { data: emps }, { data: prix }, journalTout] = await Promise.all([
+    exigerAdmin(), searchParams,
+    sb.from("demandes_kiosque").select("*, emplacements_kiosque(code, prix_cents)").order("cree_le", { ascending: false }).limit(500),
+    sb.from("emplacements_kiosque").select("*").order("code"),
+    sb.from("prix").select("cle, montant_cents").in("cle", ["kiosque_interieur", "kiosque_exterieur", "frais_annulation_kiosque"]),
+    lireJournalType(sb, "kiosque"),
+  ]);
   const voir = params.voir === "plan" ? "plan" : "demandes";
   const statut = choix(params.statut, STATUTS, "actives");
   const periode = choix(params.periode, PERIODES, "tout");
   const tri = choix(params.tri, TRIS, "a-traiter");
   const { edition, responsables } = await droitsSection(profil, "kiosques");
-  const [{ data: demandes }, { data: emps }, { data: prix }] = await Promise.all([
-    sb.from("demandes_kiosque").select("*, emplacements_kiosque(code, prix_cents)").order("cree_le", { ascending: false }).limit(500),
-    sb.from("emplacements_kiosque").select("*").order("code"),
-    sb.from("prix").select("cle, montant_cents").in("cle", ["kiosque_interieur", "kiosque_exterieur", "frais_annulation_kiosque"]),
-  ]);
   const p = Object.fromEntries((prix ?? []).map((x) => [x.cle, x.montant_cents])) as Record<string, number>;
-  const toutes = await completerEmplacements(sb, (demandes ?? []) as Demande[]);
+  // Tous les emplacements sont déjà chargés : pas de requête de plus pour les codes
+  const toutes = await completerEmplacements(sb, (demandes ?? []) as Demande[], emps ?? []);
   const nbActives = toutes.filter((d) => !["refusee", "annulee"].includes(d.statut)).length;
   const filtrees = toutes.filter((d) => garder(statut, d) && dansPeriode(d.maj_le ?? d.cree_le, periode));
   const ordre = { en_attente: 0, entente: 1, approuvee: 2, facturee: 3, confirmee: 4 } as Record<string, number>;
   const actives = tri === "a-traiter"
     ? [...filtrees].sort((a, b) => (ordre[a.statut] ?? 9) - (ordre[b.statut] ?? 9))
     : trier(filtrees, tri, { date: (d) => d.maj_le ?? d.cree_le, montant: (d) => d.montant_cents, nom: (d) => d.entreprise });
-  const journal = voir === "demandes" ? await lireJournal(sb, actives.map((d) => d.id)) : new Map();
+  const journal = voir === "demandes" ? journalTout : new Map();
 
   const onglet = (v: string, t: string) => (
     <a href={`?voir=${v}`} aria-current={voir === v ? "page" : undefined}

@@ -3,11 +3,11 @@ import Filtres from "@/components/admin/Filtres";
 import Historique from "@/components/admin/Historique";
 import Annulation from "@/components/admin/Annulation";
 import { Carte, Statut, Tableau, Titre } from "@/components/admin/ui";
-import { droitsSection, exigerAdmin } from "@/lib/admin";
+import { clientAdmin, droitsSection, exigerAdmin } from "@/lib/admin";
 import LectureSeuleSection from "@/components/admin/LectureSeuleSection";
 import { argent, dateLongue, plage } from "@/lib/format";
 import { choix, dansPeriode, PERIODES, trier, type Option } from "@/lib/filtres";
-import { lireJournal } from "@/lib/journal";
+import { lireJournalType } from "@/lib/journal";
 
 export const metadata = { title: "Réservations de salles" };
 
@@ -15,17 +15,18 @@ const STATUTS: Option[] = [["tous", "Tous les statuts"], ["confirmee", "Confirm�
 const TRIS: Option[] = [["date", "Date de l'événement"], ["recent", "Réservées récemment"], ["ancien", "Réservées il y a longtemps"], ["montant", "Montant"], ["nom", "Nom du client"]];
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ voir?: string; statut?: string; periode?: string; tri?: string }> }) {
-  const { sb, profil } = await exigerAdmin();
-  const params = await searchParams;
+  const sb = await clientAdmin();
+  const [{ profil }, params, { data: resas }, { data: frais }, journal] = await Promise.all([
+    exigerAdmin(), searchParams,
+    sb.from("reservations_salle").select("*, creneaux_salle(debut, fin, salles(nom))").order("cree_le", { ascending: false }).limit(300),
+    sb.from("prix").select("montant_cents").eq("cle", "frais_annulation_salle").maybeSingle(),
+    lireJournalType(sb, "salle"),
+  ]);
   const voir = ["a-venir", "passees", "toutes"].includes(params.voir ?? "") ? params.voir! : "a-venir";
   const statut = choix(params.statut, STATUTS, "tous");
   const periode = choix(params.periode, PERIODES, "tout");
   const tri = choix(params.tri, TRIS, "date");
   const { edition, responsables } = await droitsSection(profil, "location");
-  const [{ data: resas }, { data: frais }] = await Promise.all([
-    sb.from("reservations_salle").select("*, creneaux_salle(debut, fin, salles(nom))").order("cree_le", { ascending: false }).limit(300),
-    sb.from("prix").select("montant_cents").eq("cle", "frais_annulation_salle").maybeSingle(),
-  ]);
   const maintenant = new Date().toISOString();
   type C = { debut: string; fin: string; salles: { nom: string } };
   const filtrees = (resas ?? []).filter((r) => {
@@ -40,7 +41,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
   const liste = tri === "date"
     ? [...filtrees].sort((a, b) => (a.creneaux_salle as C).debut.localeCompare((b.creneaux_salle as C).debut) * (voir === "passees" ? -1 : 1))
     : trier(filtrees, tri, { date: (r) => r.cree_le, montant: (r) => r.montant_cents, nom: (r) => r.nom });
-  const journal = await lireJournal(sb, liste.map((r) => r.id));
   const onglet = (v: string) => "?" + new URLSearchParams({ ...(params as Record<string, string>), voir: v }).toString();
 
   return (

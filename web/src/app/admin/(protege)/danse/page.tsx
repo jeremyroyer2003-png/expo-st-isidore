@@ -3,11 +3,11 @@ import Filtres from "@/components/admin/Filtres";
 import Historique from "@/components/admin/Historique";
 import Annulation from "@/components/admin/Annulation";
 import { Carte, Chiffre, Statut, Tableau, Titre } from "@/components/admin/ui";
-import { droitsSection, exigerAdmin } from "@/lib/admin";
+import { clientAdmin, droitsSection, exigerAdmin } from "@/lib/admin";
 import LectureSeuleSection from "@/components/admin/LectureSeuleSection";
 import { argent, dateHeure } from "@/lib/format";
 import { choix, dansPeriode, PERIODES, trier, type Option } from "@/lib/filtres";
-import { lireJournal } from "@/lib/journal";
+import { lireJournalType } from "@/lib/journal";
 
 export const metadata = { title: "Danse country" };
 
@@ -15,16 +15,19 @@ const STATUTS: Option[] = [["tous", "Tous (sauf expirées)"], ["payee", "Payées
 const TRIS: Option[] = [["recent", "Plus récentes"], ["ancien", "Plus anciennes"], ["montant", "Montant"], ["nom", "Nom"]];
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ statut?: string; periode?: string; tri?: string }> }) {
-  const { sb, profil } = await exigerAdmin();
+  // Profil, inscriptions et historique partent en même temps (une seule attente vers la base)
+  const sb = await clientAdmin();
+  const [{ profil }, params, { data: brutes }, journal] = await Promise.all([
+    exigerAdmin(), searchParams,
+    sb.from("inscriptions_danse").select("*, prix(libelle)").order("cree_le", { ascending: false }).limit(1000),
+    lireJournalType(sb, "danse"),
+  ]);
   const { edition, responsables } = await droitsSection(profil, "danse");
-  const params = await searchParams;
   const statut = choix(params.statut, STATUTS, "tous");
   const periode = choix(params.periode, PERIODES, "tout");
   const tri = choix(params.tri, TRIS, "recent");
-  const { data: brutes } = await sb.from("inscriptions_danse").select("*, prix(libelle)").order("cree_le", { ascending: false }).limit(1000);
   const data = trier((brutes ?? []).filter((i) => (statut === "tous" ? i.statut !== "expiree" : i.statut === statut) && dansPeriode(i.cree_le, periode)),
     tri, { date: (i) => i.cree_le, montant: (i) => i.montant_cents, nom: (i) => i.nom });
-  const journal = await lireJournal(sb, data.map((i) => i.id));
   // Les chiffres du haut suivent les filtres choisis
   const payees = data.filter((i) => i.statut === "payee");
   const personnes = payees.reduce((s, i) => s + i.personnes, 0);

@@ -3,7 +3,7 @@ import ChoixDates from "@/components/admin/ChoixDates";
 import FormAction from "@/components/admin/FormAction";
 import { ajouterCreneaux, basculerCreneau, deverrouillerDate, verrouillerDate } from "@/actions/admin/gestion";
 import { Carte, champCls, etiquetteCls, Statut, Titre } from "@/components/admin/ui";
-import { droitsSection, exigerAdmin } from "@/lib/admin";
+import { clientAdmin, droitsSection, exigerAdmin } from "@/lib/admin";
 import LectureSeuleSection from "@/components/admin/LectureSeuleSection";
 import { argent, dateCourte, dateLongue, heure, jourLocal, plage } from "@/lib/format";
 
@@ -21,9 +21,8 @@ const TEINTE: Record<string, string> = {
 const LEGENDE: [string, string][] = [["ouvert", "Libre (offert au public)"], ["retenu", "Paiement en cours"], ["reserve", "Réservé"], ["verrouille", "Verrouillé"]];
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ mois?: string; salle?: string; jour?: string }> }) {
-  const { sb, profil } = await exigerAdmin();
-  const { edition, responsables } = await droitsSection(profil, "location");
-  const params = await searchParams;
+  const sb = await clientAdmin();
+  const [{ profil }, params] = await Promise.all([exigerAdmin(), searchParams]);
   const auj = jourLocal(new Date());
   const mois = /^\d{4}-\d{2}$/.test(params.mois ?? "") ? params.mois! : auj.slice(0, 7);
   const [a, m] = mois.split("-").map(Number);
@@ -32,7 +31,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   const precedent = new Date(Date.UTC(a, m - 2, 1)).toISOString().slice(0, 7);
   const suivant = new Date(Date.UTC(a, m, 1)).toISOString().slice(0, 7);
 
-  const [{ data: salles }, { data: creneaux }, { data: verrous }, { data: equipe }] = await Promise.all([
+  // Les données du mois partent pendant la vérification des droits (déjà en route : profil et responsables)
+  const [{ edition, responsables }, { data: salles }, { data: creneaux }, { data: verrous }, { data: equipe }] = await Promise.all([
+    droitsSection(profil, "location"),
     sb.from("salles").select("id, nom").order("ordre"),
     sb.from("creneaux_salle").select("*, salles(nom), reservations_salle(nom, statut)").gte("debut", debut).lt("debut", fin).order("debut"),
     sb.from("dates_verrouillees").select("*, salles(nom)").gte("jour", auj).order("salle_id", { nullsFirst: true }).order("raison").order("jour"),

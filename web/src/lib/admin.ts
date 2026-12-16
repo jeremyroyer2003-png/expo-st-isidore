@@ -18,10 +18,16 @@ type Resp = { section: string; profil_id: string; profils: { nom: string; courri
 
 /** Responsables de chaque section (lu une fois par requête). */
 const responsables = cache(async (): Promise<Resp[]> => {
-  const sb = await supabaseSession();
+  const sb = await clientAdmin();
   const { data } = await sb.from("responsables_sections").select("section, profil_id, profils(nom, courriel, role)");
   return (data ?? []) as unknown as Resp[];
 });
+
+/**
+ * Client Supabase de la session, sans attente réseau. Les pages lancent leurs requêtes avec lui
+ * EN MÊME TEMPS que exigerAdmin() : la RLS ne renvoie rien à qui n'est pas admin, et exigerAdmin redirige.
+ */
+export const clientAdmin = cache(supabaseSession);
 
 /**
  * Pour les pages : renvoie le profil ou redirige vers la connexion.
@@ -31,7 +37,7 @@ const responsables = cache(async (): Promise<Resp[]> => {
  */
 export const exigerAdmin = cache(async (): Promise<{ sb: Awaited<ReturnType<typeof supabaseSession>>; profil: Profil }> => {
   if (!supabaseConfigure()) redirect("/admin/connexion?erreur=config");
-  const sb = await supabaseSession();
+  const sb = await clientAdmin();
   const { data: c } = await sb.auth.getClaims();
   const id = c?.claims.sub;
   if (!id) redirect("/admin/connexion");
@@ -67,6 +73,11 @@ export const peutEditer = (p: Profil) => NIVEAU[p.role] >= NIVEAU.editeur;
 // La base applique la même règle (peut_editer_section); ceci sert à cacher les boutons et à donner un message clair.
 // =====================================================================
 export type SectionAdmin = "kiosques" | "remisage" | "location" | "danse" | "messages" | "photos";
+/** Sections dont la personne est responsable (déjà lues avec le profil : aucune requête de plus). */
+export async function sectionsDuProfil(profilId: string): Promise<string[]> {
+  return (await responsables()).filter((r) => r.profil_id === profilId).map((r) => r.section);
+}
+
 /** Peut modifier la section? Et sinon, qui en est responsable (pour le message). */
 export async function droitsSection(p: Profil, section: SectionAdmin): Promise<{ edition: boolean; responsables: string[] }> {
   if (NIVEAU[p.role] < NIVEAU.editeur) return { edition: false, responsables: [] };

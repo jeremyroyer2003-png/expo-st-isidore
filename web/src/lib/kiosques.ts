@@ -11,10 +11,13 @@ type AvecEmplacements = {
 export async function completerEmplacements<T extends AvecEmplacements>(
   sb: SupabaseClient,
   demandes: T[],
+  /** Emplacements déjà chargés par la page : évite une requête. */
+  connus?: { id: string; code: string; prix_cents: number | null }[],
 ): Promise<(T & { codes: string; prixEmplacements: number | null; nbEmplacements: number })[]> {
   const ids = [...new Set(demandes.flatMap((d) => d.emplacements_lies ?? []))];
   const parId = new Map<string, { code: string; prix_cents: number | null }>();
-  if (ids.length) {
+  if (connus) for (const e of connus) parId.set(e.id, { code: e.code, prix_cents: e.prix_cents });
+  else if (ids.length) {
     const { data } = await sb.from("emplacements_kiosque").select("id, code, prix_cents").in("id", ids);
     for (const e of data ?? []) parId.set(e.id, { code: e.code, prix_cents: e.prix_cents });
   }
