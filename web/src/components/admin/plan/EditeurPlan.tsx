@@ -8,6 +8,7 @@ import {
   type Objet, type Plan,
 } from "@/lib/plan-remisage";
 import Vue3D from "./Vue3D";
+import ImportListe from "./ImportListe";
 import { ajuster, optimiser, type Rapport } from "@/lib/plan-optimiseur";
 
 export type DemandePlan = { id: string; nom: string; type: string; modele: string; l: number; w: number | null; h: number | null; statut: string };
@@ -963,6 +964,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
             <button type="button" className={bouton()} onClick={() => telecharger("plan-remisage.dxf", versDxf(objets), "application/dxf")}>Exporter DXF (AutoCAD)</button>
             <button type="button" className={bouton()} onClick={() => telecharger("plan-remisage.json", JSON.stringify({ version: 1, objets }, null, 1), "application/json")}>Copie de sauvegarde</button>
             {peutModifier && <button type="button" className={bouton()} onClick={() => fichierRef.current?.click()}>Importer une copie</button>}
+            {peutModifier && <ImportListe objets={objets} marge={marge} bouton={bouton} appliquer={(os, texte, ok) => { changer(os); setSelection([]); setRapport(null); setBouges(new Set()); setMessage({ ok, texte }); }} />}
             {peutModifier && <button type="button" className={bouton()} onClick={() => { if (confirm("Revenir aux bâtiments de départ? Les véhicules placés seront retirés.")) { changer(PLAN_DEPART.objets); setSelection([]); } }}>Repartir du croquis</button>}
             <input ref={fichierRef} type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) importer(f); e.target.value = ""; }} />
           </div>
