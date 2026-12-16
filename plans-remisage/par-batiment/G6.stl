@@ -1,0 +1,114 @@
+solid expo
+ facet normal 0 0 0
+  outer loop
+   vertex 524.80 86.00 0.00
+   vertex 524.80 46.00 0.00
+   vertex 641.80 46.00 0.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 524.80 86.00 0.00
+   vertex 641.80 46.00 0.00
+   vertex 641.80 86.00 0.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 524.80 86.00 0.00
+   vertex 641.80 86.00 0.00
+   vertex 641.80 86.00 14.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 524.80 86.00 0.00
+   vertex 641.80 86.00 14.00
+   vertex 524.80 86.00 14.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 641.80 86.00 0.00
+   vertex 641.80 46.00 0.00
+   vertex 641.80 46.00 14.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 641.80 86.00 0.00
+   vertex 641.80 46.00 14.00
+   vertex 641.80 86.00 14.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 641.80 46.00 0.00
+   vertex 524.80 46.00 0.00
+   vertex 524.80 46.00 14.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 641.80 46.00 0.00
+   vertex 524.80 46.00 14.00
+   vertex 641.80 46.00 14.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 524.80 46.00 0.00
+   vertex 524.80 86.00 0.00
+   vertex 524.80 86.00 14.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 524.80 46.00 0.00
+   vertex 524.80 86.00 14.00
+   vertex 524.80 46.00 14.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 524.80 86.00 14.00
+   vertex 641.80 86.00 14.00
+   vertex 641.80 66.00 20.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 524.80 86.00 14.00
+   vertex 641.80 66.00 20.00
+   vertex 524.80 66.00 20.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 524.80 46.00 14.00
+   vertex 524.80 66.00 20.00
+   vertex 641.80 66.00 20.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 524.80 46.00 14.00
+   vertex 641.80 66.00 20.00
+   vertex 641.80 46.00 14.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 524.80 86.00 14.00
+   vertex 524.80 66.00 20.00
+   vertex 524.80 46.00 14.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 641.80 86.00 14.00
+   vertex 641.80 46.00 14.00
+   vertex 641.80 66.00 20.00
+  endloop
+ endfacet
+endsolid expo

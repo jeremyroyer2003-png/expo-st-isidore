@@ -56,7 +56,17 @@ def cao(x, y): return (x, maxy - y)     # y vers le nord
 # ---- STL 3D : murs + toit (pignon sur les granges, plat ailleurs)
 tri = []
 def quad(a, b, c, d): tri.extend([(a, b, c), (a, c, d)])
+def ecrire_stl(chemin, triangles):
+    with open(chemin, "w") as f:
+        f.write("solid expo\n")
+        for t in triangles:
+            f.write(" facet normal 0 0 0\n  outer loop\n")
+            for v in t: f.write(f"   vertex {v[0]:.2f} {v[1]:.2f} {v[2]:.2f}\n")
+            f.write("  endloop\n endfacet\n")
+        f.write("endsolid expo\n")
+os.makedirs(os.path.join(OUT, "par-batiment"), exist_ok=True)
 for r in rects:
+    debut = len(tri)
     x, y, L, W, hm, hf = r["x"], r["y"], r["L"], r["W"], r["hm"], r["hf"]
     P = [cao(x, y), cao(x+L, y), cao(x+L, y+W), cao(x, y+W)]
     b = [(px, py, 0) for px, py in P]; h = [(px, py, hm) for px, py in P]
@@ -68,13 +78,9 @@ for r in rects:
         tri.extend([(h[0], f0, h[3]), (h[1], h[2], f1)])           # pignons
     else:
         quad(h[0], h[1], h[2], h[3])
-with open(os.path.join(OUT, "batiments-3d-v2.stl"), "w") as f:
-    f.write("solid expo\n")
-    for t in tri:
-        f.write(" facet normal 0 0 0\n  outer loop\n")
-        for v in t: f.write(f"   vertex {v[0]:.2f} {v[1]:.2f} {v[2]:.2f}\n")
-        f.write("  endloop\n endfacet\n")
-    f.write("endsolid expo\n")
+    # Un fichier par bâtiment, même origine : importés un à un, ils tombent à leur place
+    ecrire_stl(os.path.join(OUT, "par-batiment", f"{r['code']}.stl"), tri[debut:])
+ecrire_stl(os.path.join(OUT, "batiments-3d-v2.stl"), tri)
 
 # ---- DXF 2D (pieds)
 with open(os.path.join(OUT, "batiments-v2.dxf"), "w") as f:

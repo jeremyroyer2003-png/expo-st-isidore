@@ -1,0 +1,86 @@
+solid expo
+ facet normal 0 0 0
+  outer loop
+   vertex 0.00 427.30 0.00
+   vertex 0.00 319.30 0.00
+   vertex 315.00 319.30 0.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 0.00 427.30 0.00
+   vertex 315.00 319.30 0.00
+   vertex 315.00 427.30 0.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 0.00 427.30 0.00
+   vertex 315.00 427.30 0.00
+   vertex 315.00 427.30 30.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 0.00 427.30 0.00
+   vertex 315.00 427.30 30.00
+   vertex 0.00 427.30 30.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 315.00 427.30 0.00
+   vertex 315.00 319.30 0.00
+   vertex 315.00 319.30 30.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 315.00 427.30 0.00
+   vertex 315.00 319.30 30.00
+   vertex 315.00 427.30 30.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 315.00 319.30 0.00
+   vertex 0.00 319.30 0.00
+   vertex 0.00 319.30 30.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 315.00 319.30 0.00
+   vertex 0.00 319.30 30.00
+   vertex 315.00 319.30 30.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 0.00 319.30 0.00
+   vertex 0.00 427.30 0.00
+   vertex 0.00 427.30 30.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 0.00 319.30 0.00
+   vertex 0.00 427.30 30.00
+   vertex 0.00 319.30 30.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 0.00 427.30 30.00
+   vertex 315.00 427.30 30.00
+   vertex 315.00 319.30 30.00
+  endloop
+ endfacet
+ facet normal 0 0 0
+  outer loop
+   vertex 0.00 427.30 30.00
+   vertex 315.00 319.30 30.00
+   vertex 0.00 319.30 30.00
+  endloop
+ endfacet
+endsolid expo
