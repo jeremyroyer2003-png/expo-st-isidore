@@ -35,7 +35,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   const futur = useRef<Objet[][]>([]);
   const [selection, setSelection] = useState<string[]>([]);
   const [outil, setOutil] = useState<Outil>("choisir");
-  const [mode, setMode] = useState<"2d" | "3d">("2d");
+  const [voir3d, setVoir3d] = useState(true);
   const [aimant, setAimant] = useState(0.5);
   const [aimantObjets, setAimantObjets] = useState(true);
   const [vue, setVue] = useState<Vue>({ z: 1.4, px: 40, py: 40 });
@@ -47,6 +47,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   const [brouillon, setBrouillon] = useState<Plan | null>(null);
   const [envoi, setEnvoi] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
+  const zone2dRef = useRef<HTMLDivElement>(null);
   const fichierRef = useRef<HTMLInputElement>(null);
 
   // ---------- Historique ----------
@@ -177,6 +178,14 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     changer(os); setSelection(nouveaux);
     setMessage(rates.length ? { ok: false, texte: `Pas de place trouvée pour : ${rates.join(", ")}. Ils sont mis à droite du plan.` } : { ok: true, texte: `${liste.length} véhicule(s) placé(s).` });
   };
+  // Nouvelle grange standard, numérotée à la suite (G10, G11…), sous la plus au sud de la rangée G
+  const ajouterGrange = () => {
+    const granges = objets.filter((o) => o.type === "batiment" && /^G\d+$/.test(o.nom));
+    const num = Math.max(0, ...granges.map((g) => Number(g.nom.slice(1)))) + 1;
+    const bas = granges.reduce<Objet | null>((m, g) => (!m || g.y > m.y ? g : m), null);
+    const o: Objet = { id: uid(), type: "batiment", nom: `G${num}`, x: bas?.x ?? 0, y: bas ? arrondi(bas.y + bas.w + 6) : 0, l: 117, w: 40, h: 14, faite: 20 };
+    changer((os) => [...os, o]); setSelection([o.id]); zoomerSur(o);
+  };
   const demandesLibres = demandes.filter((d) => !objets.some((o) => o.demandeId === d.id));
 
   // ---------- Enregistrer / exporter ----------
@@ -234,7 +243,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   // ---------- Souris ----------
   // Molette : écouteur natif non passif, sinon la page défile en même temps que le zoom (effet « en double »)
   useEffect(() => {
-    const svg = svgRef.current; if (!svg) return;
+    const svg = svgRef.current, zone = zone2dRef.current; if (!svg || !zone) return;
     const molette = (e: WheelEvent) => {
       e.preventDefault();
       const r = svg.getBoundingClientRect();
@@ -243,9 +252,9 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       const f = Math.exp(-Math.max(-120, Math.min(120, delta)) * 0.0018);   // zoom doux, pavé tactile compris
       setVue((v) => { const z = Math.min(60, Math.max(0.2, v.z * f)); return { z, px: mx - (mx - v.px) * (z / v.z), py: my - (my - v.py) * (z / v.z) }; });
     };
-    svg.addEventListener("wheel", molette, { passive: false });
-    return () => svg.removeEventListener("wheel", molette);
-  }, [mode]);
+    zone.addEventListener("wheel", molette, { passive: false });
+    return () => zone.removeEventListener("wheel", molette);
+  }, []);
   const surAppui = (e: React.PointerEvent) => {
     svgRef.current!.setPointerCapture(e.pointerId);
     const p = versPieds(e);
@@ -388,7 +397,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   const nbProblemes = problemes.size;
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[1fr_320px]">
+    <div className="grid gap-4 2xl:grid-cols-[1fr_320px]">
       <div className="min-w-0">
         {tableManquante && <p className="mb-3 border-2 border-encre bg-moutarde px-3 py-2 text-[14px]">La table du plan n’existe pas encore dans Supabase (migration 0011). Le plan est gardé dans ce navigateur seulement.</p>}
         {brouillon && (
@@ -420,16 +429,16 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
           </label>
           <label className="inline-flex items-center gap-1 text-[14px]"><input type="checkbox" checked={aimantObjets} onChange={(e) => setAimantObjets(e.target.checked)} /> Coller aux objets</label>
           <span className="mx-1 h-7 w-px bg-encre/30" />
-          <button type="button" className={bouton(mode === "2d")} onClick={() => setMode("2d")}>2D</button>
-          <button type="button" className={bouton(mode === "3d")} onClick={() => setMode("3d")}>3D</button>
+          <button type="button" className={bouton(voir3d)} onClick={() => setVoir3d((v) => !v)} title="Afficher la vue 3D à côté du plan">3D {voir3d ? "✓" : ""}</button>
           <span className="ml-auto" />
           {peutModifier && <button type="button" className="min-h-[36px] px-3 border-2 border-encre bg-rouge text-creme font-etiquette font-bold uppercase text-[14px] disabled:opacity-50" onClick={enregistrer} disabled={envoi || tableManquante}>{envoi ? "Envoi…" : modifie ? "Enregistrer ●" : "Enregistrer"}</button>}
         </div>
         {message && <p role="status" className={`mt-2 border-l-4 px-3 py-1.5 text-[14px] ${message.ok ? "border-olive bg-[#EEF1DF]" : "border-rouge bg-[#F7E3DE]"}`}>{message.texte}</p>}
 
         {/* Zone de dessin */}
-        <div className="mt-2 h-[68vh] min-h-[420px] border-[3px] border-encre bg-white relative overflow-hidden">
-          {mode === "3d" ? <Vue3D objets={objets} selection={selection} problemes={problemes} /> : (
+        <div className={`mt-2 grid gap-2 ${voir3d ? "lg:grid-cols-2" : ""}`}>
+        <div ref={zone2dRef} className="h-[62vh] min-h-[420px] border-[3px] border-encre bg-white relative overflow-hidden overscroll-contain">
+          <span className="pointer-events-none absolute right-2 top-2 z-10 bg-white/80 px-1.5 font-etiquette font-bold text-[12px] uppercase">Plan 2D</span>
             <svg ref={svgRef} className={`h-full w-full touch-none select-none ${curseurOutil}`}
               onPointerDown={surAppui} onPointerMove={surMouvement} onPointerUp={surRelache} onPointerLeave={() => setCurseur(null)}
               onDoubleClick={(e) => { const id = (e.target as Element).closest("[data-id]")?.getAttribute("data-id"); const o = objets.find((x) => x.id === id); if (o) zoomerSur(o); }}>
@@ -517,7 +526,12 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
                 })()}
               </g>
             </svg>
-          )}
+        </div>
+        {voir3d && (
+          <div className="h-[62vh] min-h-[420px] border-[3px] border-encre bg-white relative overflow-hidden overscroll-contain">
+            <Vue3D objets={objets} selection={selection} problemes={problemes} />
+          </div>
+        )}
         </div>
         {/* Barre d'état */}
         <div className="flex flex-wrap gap-x-5 gap-y-1 border-x-[3px] border-b-[3px] border-encre bg-[#FBF6EC] px-3 py-1.5 text-[13px] font-etiquette">
@@ -542,7 +556,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
       </div>
 
       {/* Panneau de droite */}
-      <aside className="grid content-start gap-4">
+      <aside className="grid content-start gap-4 md:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-1">
         <section className="border-[3px] border-encre bg-[#FBF6EC] p-3">
           <h2 className="font-etiquette font-extrabold text-[18px] mb-2">Propriétés</h2>
           {!choisis.length && <p className="text-[14px] text-gris-brun">Cliquez un bâtiment ou un véhicule. Les mesures se tapent comme « 35 », « 35.5 » ou « 35’6 ».</p>}
@@ -579,6 +593,12 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
 
         <section className="border-[3px] border-encre bg-[#FBF6EC] p-3">
           <h2 className="font-etiquette font-extrabold text-[18px] mb-2">Bâtiments</h2>
+          {peutModifier && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              <button type="button" className={bouton()} onClick={ajouterGrange} title="Grange de 117 × 40 pi sous la dernière grange G">+ Grange</button>
+              <button type="button" className={bouton()} onClick={() => setOutil("batiment")} title="Dessiner un bâtiment de la taille voulue">+ Autre bâtiment</button>
+            </div>
+          )}
           <ul className="grid gap-1 text-[14px]">
             {batiments.map((b) => {
               const dedans = vehicules.filter((v) => batimentDe(v, objets)?.id === b.id);
