@@ -27,6 +27,7 @@ export type Objet = {
   fond?: Fond;        // bâtiment ou secteur : côté du fond (défaut : ouest ou nord)
   fait?: boolean;     // véhicule rentré pour vrai : l'optimiseur ne le bouge plus
   paye?: boolean;     // véhicule : false = demande pas encore payée (place provisoire)
+  souple?: boolean;   // secteur « les deux sens » : utilisable par les secteurs voisins, sens choisi par le calcul
 };
 
 /** Sens et fond d'un bâtiment ou d'un secteur, avec les valeurs par défaut. */

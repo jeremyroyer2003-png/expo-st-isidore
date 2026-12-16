@@ -10,6 +10,10 @@
 // 2. Amélioration : (a) caser les véhicules restés dehors, (b) déplacer ou échanger pour leur faire de la place,
 //    (c) un payé dehors prend la place d'un pas payé, (d) regrouper les petits restes en grands trous.
 // La « marge » ajoute du jeu à chaque véhicule (mesures incertaines) : il est vraiment laissé entre eux.
+//
+// ZONES SOUPLES (secteur « les deux sens ») : pas de sens imposé. On essaie chaque façon de s'en servir — voies
+// est-ouest, voies nord-sud, avec le reste du bâtiment, ou comme prolongement d'un secteur voisin (ses voies continuent
+// dedans, un véhicule peut dépasser dessus) — et on garde celle qui place le plus de véhicules.
 import { DEGAGEMENT, DEGAGEMENT_HAUT, fondDe, sensDe, type Fond, type Objet, type Sens } from "./plan-remisage";
 
 const D = DEGAGEMENT;
@@ -31,6 +35,7 @@ export type Rapport = {
   trous: Trou[];                           // restes de 15 pi et plus
   parBatiment: { nom: string; vehicules: number; remplissage: number }[];
   ameliorations: { casesApres: number; deplacements: number; echanges: number; evinces: number };
+  souples: string[];                       // choix retenu pour chaque zone souple
 };
 export type Options = { exclure?: string[]; marge?: number };
 
@@ -47,7 +52,38 @@ const centreDans = (o: Objet, b: Objet) => {
  * Place les véhicules (sauf ceux marqués « faits », qui restent où ils sont et servent d'obstacles).
  * Renvoie les véhicules non faits avec leurs nouvelles coordonnées, et un rapport avant / après amélioration.
  */
-export function optimiser(objets: Objet[], vehicules: Objet[], options: Options = {}): { vehicules: Objet[]; rapport: Rapport; avant: Rapport } {
+type Resultat = { vehicules: Objet[]; rapport: Rapport; avant: Rapport };
+const chevauche = (a: Objet, b: Objet, tol = 0) => a.x < b.x + b.l + tol && b.x < a.x + a.l + tol && a.y < b.y + b.w + tol && b.y < a.y + a.w + tol;
+/** Deux rectangles qui se touchent par un côté (à 1 pi près) sur au moins 1 pi de long. */
+const voisins = (a: Objet, b: Objet) => {
+  const recouvreX = Math.min(a.x + a.l, b.x + b.l) - Math.max(a.x, b.x), recouvreY = Math.min(a.y + a.w, b.y + b.w) - Math.max(a.y, b.y);
+  return chevauche(a, b, 1) && (recouvreX > 1 || recouvreY > 1);
+};
+
+export function optimiser(objets: Objet[], vehicules: Objet[], options: Options = {}): Resultat {
+  const souples = objets.filter((o) => o.type === "secteur" && o.souple);
+  if (!souples.length) return optimiserAvec(objets, vehicules, options, new Map());
+  const normaux = objets.filter((o) => o.type === "secteur" && !o.souple);
+  const choixDe = (z: Objet) => ["reste", "x", "y", ...normaux.filter((n) => voisins(n, z)).map((n) => n.id)];
+  // Meilleur : le plus de placés, puis le moins de payés dehors, puis le plus grand trou libre
+  const note = (r: Resultat) => [r.rapport.places, -r.rapport.nonPlaces.filter((v) => v.paye !== false).length, r.rapport.trous[0]?.longueur ?? 0];
+  const mieux = (a: number[], b: number[]) => { for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 1e-9) return a[i] > b[i]; return false; };
+  let choix = new Map(souples.map((z) => [z.id, "reste"]));
+  let meilleur = optimiserAvec(objets, vehicules, options, choix);
+  for (let passe = 0; passe < 2; passe++) {
+    let change = false;
+    for (const z of souples) for (const c of choixDe(z)) {
+      if (c === choix.get(z.id)) continue;
+      const essai = new Map(choix).set(z.id, c);
+      const r = optimiserAvec(objets, vehicules, options, essai);
+      if (mieux(note(r), note(meilleur))) { meilleur = r; choix = essai; change = true; }
+    }
+    if (!change) break;
+  }
+  return meilleur;
+}
+
+function optimiserAvec(objets: Objet[], vehicules: Objet[], options: Options, choix: Map<string, string>): Resultat {
   const exclure = new Set(options.exclure ?? ["Aréna"]);
   const marge = Math.max(0, options.marge ?? 0);
   const occupe = (v: Objet) => v.l + 2 * D + marge;
@@ -69,17 +105,45 @@ export function optimiser(objets: Objet[], vehicules: Objet[], options: Options 
   const batiments = objets.filter((o) => o.type === "batiment" && !exclure.has(o.nom))
     .sort((a, b) => rang(a) - rang(b) || a.nom.localeCompare(b.nom, "fr", { numeric: true }));
   const secteurs = objets.filter((o) => o.type === "secteur");
+  const libelles: string[] = [];
   const aires: Aire[] = batiments.flatMap((b) => {
     const siens = secteurs.filter((s) => centreDans(s, b));
-    return [...siens, b].map((z) => {
-      // Un secteur ne dépasse pas les murs de son bâtiment
+    const normaux = siens.filter((s) => !s.souple), souples = siens.filter((s) => s.souple);
+    const coupe = (z: Objet) => {   // ne dépasse pas les murs du bâtiment
       const x0 = Math.max(z.x, b.x), y0 = Math.max(z.y, b.y);
-      const zone = { ...z, x: x0, y: y0, l: Math.min(z.x + z.l, b.x + b.l) - x0, w: Math.min(z.y + z.w, b.y + b.w) - y0 };
-      const sens = sensDe(z), r = uv(zone, sens);
-      const reste = z === b && siens.length > 0;
-      return { nom: z === b ? (reste ? `${b.nom} · hors secteurs` : b.nom) : `${b.nom} · ${z.nom}`, bat: b, zone, sens, fond: fondDe(z), vSuivant: r.v, vFin: r.v + r.lv, n: 0,
-        exclus: reste ? siens.map((s2) => ({ ...s2, type: "interdit" as const })) : [] };
-    });
+      return { ...z, x: x0, y: y0, l: Math.min(z.x + z.l, b.x + b.l) - x0, w: Math.min(z.y + z.w, b.y + b.w) - y0 };
+    };
+    const aire = (nom: string, membres: Objet[], sens: Sens, fond: Fond, exclusSupp: Objet[] = []): Aire => {
+      const ms = membres.map(coupe);
+      const x0 = Math.min(...ms.map((m) => m.x)), y0 = Math.min(...ms.map((m) => m.y));
+      const zone: Objet = { ...membres[0], x: x0, y: y0, l: Math.max(...ms.map((m) => m.x + m.l)) - x0, w: Math.max(...ms.map((m) => m.y + m.w)) - y0 };
+      // Morceaux du rectangle englobant qui ne sont dans aucun membre : interdits pour cette aire
+      const xs = [...new Set(ms.flatMap((m) => [m.x, m.x + m.l]))].sort((p, q) => p - q);
+      const ys = [...new Set(ms.flatMap((m) => [m.y, m.y + m.w]))].sort((p, q) => p - q);
+      const trous: Objet[] = [];
+      for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < ys.length - 1; j++) {
+        const cx = (xs[i] + xs[i + 1]) / 2, cy = (ys[j] + ys[j + 1]) / 2;
+        if (!ms.some((m) => cx > m.x && cx < m.x + m.l && cy > m.y && cy < m.y + m.w))
+          trous.push({ ...b, id: `trou-${i}-${j}`, type: "interdit", x: xs[i], y: ys[j], l: xs[i + 1] - xs[i], w: ys[j + 1] - ys[j] });
+      }
+      const r = uv(zone, sens);
+      return { nom, bat: b, zone, sens, fond, vSuivant: r.v, vFin: r.v + r.lv, n: 0, exclus: [...trous, ...exclusSupp] };
+    };
+    const liste: Aire[] = [];
+    for (const n of normaux) {
+      const avec = souples.filter((z) => choix.get(z.id) === n.id);
+      avec.forEach((z) => libelles.push(`${z.nom} : prolonge ${n.nom}`));
+      liste.push(aire(`${b.nom} · ${n.nom}`, [n, ...avec], sensDe(n), fondDe(n)));
+    }
+    for (const z of souples) {
+      const c = choix.get(z.id) ?? "reste";
+      if (c === "x" || c === "y") { libelles.push(`${z.nom} : voies ${c === "x" ? "est-ouest" : "nord-sud"}`); liste.push(aire(`${b.nom} · ${z.nom}`, [z], c, fondDe(z))); }
+      else if (c === "reste") libelles.push(`${z.nom} : avec le reste du bâtiment`);
+    }
+    // Le reste du bâtiment, dans son sens, en contournant les secteurs (et les zones souples prises ailleurs)
+    const pris = [...normaux, ...souples.filter((z) => (choix.get(z.id) ?? "reste") !== "reste")];
+    liste.push(aire(siens.length ? `${b.nom} · hors secteurs` : b.nom, [b], sensDe(b), fondDe(b), pris.map((p) => ({ ...p, type: "interdit" as const }))));
+    return liste;
   });
 
   const segments: Segment[] = [];
@@ -138,7 +202,7 @@ export function optimiser(objets: Objet[], vehicules: Objet[], options: Options 
     if (!place) dehors.push(v);
   }
   const stats = { casesApres: 0, deplacements: 0, echanges: 0, evinces: 0 };
-  const avant = rapport(segments, dehors, vehicules.length, { ...stats }, occupe, reste);
+  const avant = rapport(segments, dehors, vehicules.length, { ...stats }, occupe, reste, libelles);
 
   // ---------- 2. Amélioration ----------
   const caserDehors = () => {
@@ -218,11 +282,11 @@ export function optimiser(objets: Objet[], vehicules: Objet[], options: Options 
   const maxX = Math.max(0, ...objets.filter((o) => o.type === "batiment").map((o) => o.x + o.l));
   let yDehors = 0;
   for (const v of dehors) { resultat.push({ ...v, x: maxX + 30, y: yDehors }); yDehors += Math.min(v.l, v.w) + 2; }
-  return { vehicules: resultat, rapport: rapport(segments, dehors, vehicules.length, stats, occupe, reste), avant };
+  return { vehicules: resultat, rapport: rapport(segments, dehors, vehicules.length, stats, occupe, reste, libelles), avant };
 }
 
 function rapport(segments: Segment[], dehors: Objet[], total: number, ameliorations: Rapport["ameliorations"],
-  occupe: (v: Objet) => number, reste: (s: Segment) => number): Rapport {
+  occupe: (v: Objet) => number, reste: (s: Segment) => number, souples: string[] = []): Rapport {
   const long = (ss: Segment[]) => ss.reduce((t, s) => t + s.u1 - s.u0, 0);
   const pris = (ss: Segment[]) => ss.reduce((t, s) => t + s.items.reduce((u, v) => u + occupe(v), 0), 0);
   const noms = [...new Set(segments.map((s) => s.aire.bat.nom))];
@@ -235,7 +299,7 @@ function rapport(segments: Segment[], dehors: Objet[], total: number, ameliorati
       const ss = segments.filter((s) => s.aire.bat.nom === nom);
       return { nom, vehicules: ss.reduce((t, s) => t + s.items.length, 0), remplissage: Math.round((pris(ss) / (long(ss) || 1)) * 1000) / 10 };
     }),
-    ameliorations: { ...ameliorations },
+    ameliorations: { ...ameliorations }, souples,
   };
 }
 

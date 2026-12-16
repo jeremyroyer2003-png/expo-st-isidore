@@ -42,12 +42,16 @@ function positions(objets: Objet[]): Map<string, Position> {
     if (v.type !== "vehicule") continue;
     const bat = batimentDe(v, objets); if (!bat) continue;
     const cx = v.x + v.l / 2, cy = v.y + v.w / 2;
-    const aire = secteurs.find((s) => cx >= s.x && cx <= s.x + s.l && cy >= s.y && cy <= s.y + s.w) ?? bat;
+    const touche = (s: Objet) => v.x < s.x + s.l && s.x < v.x + v.l && v.y < s.y + s.w && s.y < v.y + v.w;
+    const aire = secteurs.find((s) => !s.souple && cx >= s.x && cx <= s.x + s.l && cy >= s.y && cy <= s.y + s.w)
+      ?? secteurs.find((s) => !s.souple && touche(s))                                       // dépasse dans une zone souple
+      ?? secteurs.find((s) => s.souple && cx >= s.x && cx <= s.x + s.l && cy >= s.y && cy <= s.y + s.w)
+      ?? bat;
     const g = groupes.get(aire.id) ?? { aire, bat, vs: [] };
     g.vs.push(v); groupes.set(aire.id, g);
   }
   for (const { aire, bat, vs } of groupes.values()) {
-    const sens = sensDe(aire), fin = fondDe(aire) === "fin";
+    const sens = aire.souple ? (vs[0].l >= vs[0].w ? "x" : "y") : sensDe(aire), fin = !aire.souple && fondDe(aire) === "fin";
     const travers = (v: Objet) => (sens === "x" ? v.y : v.x), long = (v: Objet) => (sens === "x" ? v.x : v.y);
     const bandes: number[] = [];
     for (const t of vs.map(travers).sort((a, b) => a - b)) if (!bandes.length || t - bandes[bandes.length - 1] > 0.3) bandes.push(t);
@@ -710,10 +714,10 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
                   const choisi = selection.includes(o.id);
                   return (
                     <g key={o.id} data-id={o.id} className="cursor-move">
-                      <title>{`${o.nom} : voies ${sensDe(o) === "x" ? "est-ouest" : "nord-sud"}`}</title>
-                      <rect x={o.x} y={o.y} width={o.l} height={o.w} fill="#8A9A4B" fillOpacity={0.08} stroke={choisi ? "#8E2A1E" : "#5E6B2E"} strokeWidth={t(choisi ? 2.5 : 1.5)} strokeDasharray={`${t(10)} ${t(4)} ${t(2)} ${t(4)}`} />
-                      {marqueurs(o, "#5E6B2E")}
-                      {o.w * z > 30 && <text x={o.x + t(4)} y={o.y + t(12)} fontSize={t(11)} fontWeight={700} fill="#5E6B2E" pointerEvents="none">▤ {o.nom}</text>}
+                      <title>{o.souple ? `${o.nom} : zone souple, les deux sens` : `${o.nom} : voies ${sensDe(o) === "x" ? "est-ouest" : "nord-sud"}`}</title>
+                      <rect x={o.x} y={o.y} width={o.l} height={o.w} fill={o.souple ? "#6A97A3" : "#8A9A4B"} fillOpacity={o.souple ? 0.12 : 0.08} stroke={choisi ? "#8E2A1E" : o.souple ? "#2F5C68" : "#5E6B2E"} strokeWidth={t(choisi ? 2.5 : 1.5)} strokeDasharray={`${t(10)} ${t(4)} ${t(2)} ${t(4)}`} />
+                      {!o.souple && marqueurs(o, "#5E6B2E")}
+                      {o.w * z > 30 && <text x={o.x + t(4)} y={o.y + t(12)} fontSize={t(11)} fontWeight={700} fill={o.souple ? "#2F5C68" : "#5E6B2E"} pointerEvents="none">{o.souple ? "⇄" : "▤"} {o.nom}{o.souple ? " · les deux sens" : ""}</text>}
                     </g>
                   );
                 })}
@@ -857,6 +861,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
               <p className="text-gris-brun">Avant l’amélioration : {rapport.avant.places} placés. Amélioration : {rapport.ameliorations.casesApres} casés en plus, {rapport.ameliorations.deplacements} déplacés, {rapport.ameliorations.echanges} échangés.</p>
               {!!rapport.trous.length && <p><b>Trous de 15 pi et plus :</b> {rapport.trous.slice(0, 6).map((t) => `${t.batiment} voie ${t.voie} : ${piedsPouces(t.longueur)} long × ${piedsPouces(t.largeur)} large`).join(" · ")}</p>}
               {!!rapport.nonPlaces.length && <p className="text-rouge"><b>Pas de place ({rapport.nonPlaces.length}) :</b> {rapport.nonPlaces.slice(0, 12).map((v) => `${v.nom} (${piedsPouces(v.l)})`).join(", ")}{rapport.nonPlaces.length > 12 ? "…" : ""}. Ils sont à droite du plan.</p>}
+              {!!rapport.souples.length && <p><b>Zones souples :</b> {rapport.souples.join(" · ")}</p>}
               <p className="text-gris-brun">{rapport.parBatiment.map((b) => `${b.nom} : ${b.vehicules}`).join(" · ")}</p>
             </div>
           )}
@@ -939,18 +944,21 @@ function Proprietes({ o, modifiable, majObjet, problemes, ajouter }: { o: Objet;
       {(o.type === "batiment" || o.type === "secteur") && (
         <>
           <label className="w-[150px]"><span className={etiq}>Sens des voies</span>
-            <select value={sensDe(o)} disabled={!modifiable} onChange={(e) => majObjet(o.id, { sens: e.target.value as "x" | "y" })} className={champ}>
+            <select value={o.souple ? "souple" : sensDe(o)} disabled={!modifiable} className={champ}
+              onChange={(e) => majObjet(o.id, e.target.value === "souple" ? { souple: true } : { souple: false, sens: e.target.value as "x" | "y" })}>
               <option value="x">⟷ est-ouest</option><option value="y">↕ nord-sud</option>
+              {o.type === "secteur" && <option value="souple">⇄ les deux (zone souple)</option>}
             </select>
           </label>
-          <label className="w-[150px]"><span className={etiq}>Fond (porte en face)</span>
+          {!o.souple && <label className="w-[150px]"><span className={etiq}>Fond (porte en face)</span>
             <select value={fondDe(o)} disabled={!modifiable} onChange={(e) => majObjet(o.id, { fond: e.target.value as "debut" | "fin" })} className={champ}>
               {sensDe(o) === "x" ? <><option value="debut">à l’ouest</option><option value="fin">à l’est</option></> : <><option value="debut">au nord</option><option value="fin">au sud</option></>}
             </select>
-          </label>
+          </label>}
         </>
       )}
-      {o.type === "secteur" && <p className="basis-full text-[13px] text-gris-brun">Un bâtiment qui a des secteurs est rempli secteur par secteur, chacun dans son sens. Ce qui n’est dans aucun secteur est rempli ensuite dans le sens du bâtiment, en contournant les secteurs.</p>}
+      {o.type === "secteur" && o.souple && <p className="basis-full text-[13px] text-gris-brun"><b>Zone souple :</b> pas de sens imposé. Le calcul essaie des voies est-ouest, nord-sud, avec le reste du bâtiment, ou en prolongement d’un secteur qui la touche (ses voies continuent dedans, un véhicule peut dépasser dessus), et garde ce qui place le plus de véhicules.</p>}
+      {o.type === "secteur" && !o.souple && <p className="basis-full text-[13px] text-gris-brun">Un bâtiment qui a des secteurs est rempli secteur par secteur, chacun dans son sens. Ce qui n’est dans aucun secteur est rempli ensuite dans le sens du bâtiment, en contournant les secteurs.</p>}
       {o.type === "vehicule" && (
         <div className="flex flex-wrap items-center gap-3 self-center text-[14px]">
           <label className="inline-flex items-center gap-1"><input type="checkbox" checked={!!o.fait} disabled={!modifiable} onChange={(e) => majObjet(o.id, { fait: e.target.checked })} /> Rentré (ne bouge plus)</label>
