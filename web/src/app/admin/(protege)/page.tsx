@@ -26,12 +26,12 @@ function age(iso: string): { texte: string; jours: number } {
 
 export default async function Page() {
   const { sb, profil } = await exigerAdmin();
-  const { data: mesResp } = await sb.from("responsables_sections").select("section").eq("profil_id", profil.id);
-  const mesSections = (mesResp ?? []).map((r) => r.section as Section).filter((x) => x in SECTIONS);
   const debutMois = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString();
   const maintenant = new Date().toISOString();
   const nb = { count: "exact", head: true } as const;
-  const [kiosques, remisages, messages, aVenir, prochaines, paiementsMois, recents, courriels] = await Promise.all([
+  // Tout part en même temps : chaque aller-retour vers la base attendu l'un après l'autre se sent sur un cellulaire
+  const [mesResp, kiosques, remisages, messages, aVenir, prochaines, paiementsMois, recents, courriels] = await Promise.all([
+    sb.from("responsables_sections").select("section").eq("profil_id", profil.id).then((r) => r.data),
     sb.from("demandes_kiosque").select("*, emplacements_kiosque(code)").in("statut", ["en_attente", "entente", "approuvee", "facturee"]).order("cree_le").limit(100),
     sb.from("demandes_remisage").select("id, statut, nom, type_vehicule, cree_le, maj_le").in("statut", ["en_attente", "approuvee"]).order("cree_le").limit(100),
     sb.from("messages").select("id, nom, sujet, formulaire, cree_le").eq("traite", false).order("cree_le").limit(50),
@@ -41,8 +41,20 @@ export default async function Page() {
     sb.from("paiements").select("*").order("cree_le", { ascending: false }).limit(8),
     sb.from("courriels_sortants").select("id, destinataire, sujet, statut, cree_le").order("cree_le", { ascending: false }).limit(5),
   ]);
+  const mesSections = (mesResp ?? []).map((r) => r.section as Section).filter((x) => x in SECTIONS);
   const encaisse = (paiementsMois.data ?? []).reduce((s, p) => s + p.montant_cents - p.rembourse_cents, 0);
   const NOMS = { salle: "Salle", kiosque: "Kiosque", danse: "Danse", remisage: "Remisage" } as Record<string, string>;
+
+  // Nom du client pour les derniers paiements (la table des paiements ne garde que le courriel); lancé tout de suite, attendu plus bas
+  const noms = new Map<string, string>();
+  const nomsPrets = Promise.all(
+    ([["salle", "reservations_salle"], ["kiosque", "demandes_kiosque"], ["danse", "inscriptions_danse"], ["remisage", "demandes_remisage"]] as const).map(async ([type, table]) => {
+      const ids = (recents.data ?? []).filter((p) => p.objet_type === type).map((p) => p.objet_id);
+      if (!ids.length) return;
+      const { data } = await sb.from(table).select("id, nom").in("id", ids);
+      (data ?? []).forEach((x) => noms.set(x.id, x.nom));
+    }),
+  );
 
   // ---- À faire maintenant : les demandes à approuver d'abord, puis les paiements qui traînent
   const SEUIL_RELANCE = 7;
@@ -92,16 +104,7 @@ export default async function Page() {
     .sort((a, b) => a.c.debut.localeCompare(b.c.debut))
     .slice(0, 4);
 
-  // Nom du client pour les derniers paiements (la table des paiements ne garde que le courriel)
-  const noms = new Map<string, string>();
-  await Promise.all(
-    ([["salle", "reservations_salle"], ["kiosque", "demandes_kiosque"], ["danse", "inscriptions_danse"], ["remisage", "demandes_remisage"]] as const).map(async ([type, table]) => {
-      const ids = (recents.data ?? []).filter((p) => p.objet_type === type).map((p) => p.objet_id);
-      if (!ids.length) return;
-      const { data } = await sb.from(table).select("id, nom").in("id", ids);
-      (data ?? []).forEach((x) => noms.set(x.id, x.nom));
-    }),
-  );
+  await nomsPrets;
 
   const ligne = (t: Tache) => (
     <li key={t.cle} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-encre/15 py-2.5 last:border-0">
