@@ -698,7 +698,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
                   const choisi = selection.includes(o.id);
                   return (
                     <g key={o.id} data-id={o.id} className="cursor-move">
-                      <title>{o.nom} : voies {sensDe(o) === "x" ? "est-ouest" : "nord-sud"}</title>
+                      <title>{`${o.nom} : voies ${sensDe(o) === "x" ? "est-ouest" : "nord-sud"}`}</title>
                       <rect x={o.x} y={o.y} width={o.l} height={o.w} fill="#8A9A4B" fillOpacity={0.08} stroke={choisi ? "#8E2A1E" : "#5E6B2E"} strokeWidth={t(choisi ? 2.5 : 1.5)} strokeDasharray={`${t(10)} ${t(4)} ${t(2)} ${t(4)}`} />
                       {marqueurs(o, "#5E6B2E")}
                       {o.w * z > 30 && <text x={o.x + t(4)} y={o.y + t(12)} fontSize={t(11)} fontWeight={700} fill="#5E6B2E" pointerEvents="none">▤ {o.nom}</text>}
@@ -709,7 +709,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
                   const choisi = selection.includes(o.id), interdit = o.type === "interdit";
                   return (
                     <g key={o.id} data-id={o.id} className="cursor-move">
-                      <title>{o.nom}{interdit ? " : aucun véhicule ici" : ` : hauteur libre ${piedsPouces(o.h)}`}</title>
+                      <title>{`${o.nom}${interdit ? " : aucun véhicule ici" : ` : hauteur libre ${piedsPouces(o.h)}`}`}</title>
                       <rect x={o.x} y={o.y} width={o.l} height={o.w} fill={interdit ? "url(#hachures-interdit)" : "url(#hachures-plafond)"}
                         stroke={choisi ? "#8E2A1E" : interdit ? "#B4432F" : "#2F5C68"} strokeWidth={t(choisi ? 2.5 : 1.5)} strokeDasharray={`${t(6)} ${t(3)}`} />
                       {o.w * z > 14 && <text x={o.x + t(4)} y={o.y + t(13)} fontSize={t(11)} fontWeight={700} fill={interdit ? "#8E2A1E" : "#2F5C68"} pointerEvents="none">{interdit ? "⊘ interdit" : `⤓ ${piedsPouces(o.h)}`}</text>}
@@ -721,7 +721,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
                   const m = Math.max(0, t(6) - o.l) / 2;   // reste visible et cliquable de loin
                   return (
                     <g key={o.id} data-id={o.id} className="cursor-move">
-                      <title>{o.nom} · {piedsPouces(o.l)} × {piedsPouces(o.w)}</title>
+                      <title>{`${o.nom} · ${piedsPouces(o.l)} × ${piedsPouces(o.w)}`}</title>
                       <rect x={o.x - m} y={o.y - m} width={o.l + 2 * m} height={o.w + 2 * m} fill="#1E140D" stroke={choisi ? "#D9A441" : "none"} strokeWidth={t(2)} />
                     </g>
                   );
@@ -732,7 +732,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
                   const p = pos.get(o.id);
                   return (
                     <g key={o.id} data-id={o.id} className="cursor-move">
-                      <title>{o.nom}{o.note ? ` (${o.note})` : ""} · {piedsPouces(o.l)} × {piedsPouces(o.w)} × {piedsPouces(o.h)}{p ? `\n${p.batiment.nom} · voie ${p.voie} · ${p.rang}e du fond` : ""}{o.fait ? "\n✓ Rentré (ne bouge plus)" : ""}{o.paye === false ? "\nPas encore payé" : ""}{bouge ? "\n↻ Changé de place au dernier calcul" : ""}{pb ? `\n⚠ ${problemes.get(o.id)!.join("\n⚠ ")}` : ""}</title>
+                      <title>{`${o.nom}${o.note ? ` (${o.note})` : ""} · ${piedsPouces(o.l)} × ${piedsPouces(o.w)} × ${piedsPouces(o.h)}${p ? `\n${p.batiment.nom} · voie ${p.voie} · ${p.rang}e du fond` : ""}${o.fait ? "\n✓ Rentré (ne bouge plus)" : ""}${o.paye === false ? "\nPas encore payé" : ""}${bouge ? "\n↻ Changé de place au dernier calcul" : ""}${pb ? `\n⚠ ${problemes.get(o.id)!.join("\n⚠ ")}` : ""}`}</title>
                       <rect x={o.x} y={o.y} width={o.l} height={o.w} fill={fond} stroke={choisi ? "#8E2A1E" : pb ? "#B4432F" : bouge ? "#C8622A" : o.fait ? "#2F5A3C" : "#2F5C68"} strokeWidth={t(choisi || bouge ? 2.5 : 1.2)} strokeDasharray={o.paye === false ? `${t(4)} ${t(2)}` : undefined} />
                       {o.w * z > 10 && <text x={o.x + o.l / 2} y={o.y + o.w / 2} fontSize={Math.min(o.w * 0.45, t(12))} textAnchor="middle" dominantBaseline="middle" fill="#1E140D" pointerEvents="none">{o.fait ? "✓ " : ""}{o.nom.length * Math.min(o.w * 0.45, t(12)) * 0.55 > o.l ? o.nom.slice(0, Math.max(3, Math.floor(o.l / (Math.min(o.w * 0.45, t(12)) * 0.55)))) + "…" : o.nom}</text>}
                     </g>

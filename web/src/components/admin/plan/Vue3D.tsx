@@ -127,7 +127,7 @@ export default function Vue3D({ objets, selection, problemes, actifRef }: { obje
           const base = o.type === "poteau" ? "#3B2A1E" : pb ? "#B4432F" : "#6A97A3";
           return (
             <g key={o.id} stroke={choisi ? "#D9A441" : "#1E140D"} strokeWidth={choisi ? 1 : 0.35}>
-              <title>{o.nom}{pb ? ` : ${problemes.get(o.id)!.join(", ")}` : ""}</title>
+              <title>{`${o.nom}${pb ? ` : ${problemes.get(o.id)!.join(", ")}` : ""}`}</title>
               <polygon points={f.avantX} fill={base} style={{ filter: "brightness(0.78)" }} />
               <polygon points={f.avantY} fill={base} style={{ filter: "brightness(0.9)" }} />
               <polygon points={f.dessus} fill={base} />
