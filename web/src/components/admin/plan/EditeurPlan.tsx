@@ -8,6 +8,7 @@ import {
   type Objet, type Plan,
 } from "@/lib/plan-remisage";
 import Vue3D from "./Vue3D";
+import { optimiser, type Rapport } from "@/lib/plan-optimiseur";
 
 export type DemandePlan = { id: string; nom: string; type: string; modele: string; l: number; w: number | null; h: number | null; statut: string };
 type Outil = "choisir" | "batiment" | "vehicule" | "interdit" | "plafond" | "poteau" | "mesure";
@@ -29,6 +30,7 @@ const arrondi = (v: number) => Math.round(v * 1000) / 1000;
 const NOMS_TYPES: Record<Objet["type"], string> = { batiment: "Bâtiment", vehicule: "Véhicule", interdit: "Zone interdite", plafond: "Plafond bas", poteau: "Poteau" };
 const VEHICULE_DEFAUT = { l: 35, w: 8.5, h: 12 };
 const POTEAU_DEFAUT = 8 / 12;   // 8 po × 8 po
+const au = (a: number, b: number) => a + Math.round(Math.random() * (b - a) * 2) / 2;   // au hasard, au ½ pied
 
 export default function EditeurPlan({ initial, majLe, peutModifier, demandes, tableManquante }: {
   initial: Plan | null; majLe: string | null; peutModifier: boolean; demandes: DemandePlan[]; tableManquante: boolean;
@@ -59,6 +61,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   const [guides, setGuides] = useState<Guides>(SANS_GUIDE);
   const [glisse, setGlisse] = useState<Glisse | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
+  const [rapport, setRapport] = useState<(Rapport & { avant: Rapport }) | null>(null);
   const [modifie, setModifie] = useState(false);
   const [brouillon, setBrouillon] = useState<Plan | null>(null);
   const [envoi, setEnvoi] = useState(false);
@@ -263,6 +266,35 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     if (!b || !aire(b)) { setMessage({ ok: false, texte: "Cette zone n'est dans aucun bâtiment." }); return; }
     majObjet(z.id, { x: b.x, y: b.y, l: b.l, w: b.w });
   };
+ // Tout replacer d'un coup : véhicules déjà dans le plan + demandes pas encore placées, puis amélioration
+  const toutOptimiser = (extra: Objet[] = []) => {
+    if (!peutModifier) return;
+    const nouveaux = demandesLibres.map((d): Objet => ({ id: uid(), type: "vehicule", nom: `${d.nom} · ${d.type}`, x: 0, y: 0, l: d.l, w: d.w ?? VEHICULE_DEFAUT.w, h: d.h ?? VEHICULE_DEFAUT.h, demandeId: d.id, note: d.modele }));
+    const vehicules = [...objets.filter((o) => o.type === "vehicule"), ...nouveaux, ...extra];
+    if (!vehicules.length) { setMessage({ ok: false, texte: "Aucun véhicule à placer." }); return; }
+    const r = optimiser(objets, vehicules);
+    changer((os) => [...os.filter((o) => o.type !== "vehicule"), ...r.vehicules]);
+    setSelection([]); setRapport({ ...r.rapport, avant: r.avant });
+    setMessage({ ok: !r.rapport.nonPlaces.length, texte: `${r.rapport.places} sur ${r.rapport.total} placés. Ctrl+Z pour revenir en arrière.` });
+  };
+  // Flotte inventée pour voir l'optimiseur travailler avant d'avoir la vraie liste
+  const essaiFictif = (n: number) => {
+    const t: [string, number, () => { l: number; w: number; h: number }][] = [
+      ["Roulotte", 0.45, () => ({ l: au(18, 38), w: 8, h: au(10, 11.5) })],
+      ["Sellette", 0.2, () => ({ l: au(28, 42), w: 8.5, h: au(12.5, 13.4) })],
+      ["Motorisé", 0.1, () => ({ l: au(24, 40), w: 8.5, h: au(11, 12.5) })],
+      ["Bateau", 0.1, () => ({ l: au(16, 26), w: au(7.5, 8.5), h: au(7, 9) })],
+      ["Auto", 0.1, () => ({ l: au(15, 20), w: au(6, 7), h: au(5, 6.5) })],
+      ["Moto", 0.05, () => ({ l: au(7, 9), w: au(3, 5.5), h: 4.5 })],
+    ];
+    const flotte = Array.from({ length: n }, (_, i): Objet => {
+      let r = Math.random(), k = t[0];
+      for (const x of t) { if (r < x[1]) { k = x; break; } r -= x[1]; }
+      return { id: uid(), type: "vehicule", nom: `ESSAI ${k[0]} ${i + 1}`, x: 0, y: 0, ...k[2]() };
+    });
+    toutOptimiser(flotte);
+  };
+  const effacerEssai = () => changer((os) => os.filter((o) => !(o.type === "vehicule" && o.nom.startsWith("ESSAI "))));
   const demandesLibres = demandes.filter((d) => !objets.some((o) => o.demandeId === d.id));
 
   // ---------- Enregistrer / exporter ----------
@@ -687,6 +719,30 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
 
       {/* Panneau de droite */}
       <aside className="grid content-start gap-4 md:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-1">
+
+        <section className="border-[3px] border-encre bg-[#FBF6EC] p-3">
+          <h2 className="font-etiquette font-extrabold text-[18px]">Remplir automatiquement</h2>
+          <p className="text-[13px] text-gris-brun mb-2">Replace <b>tous</b> les véhicules du plan et les demandes en attente, en voies collées au long des bâtiments (pas d’allée), du fond vers l’avant. Évite les poteaux, zones interdites et plafonds trop bas. Ensuite, déplace ou échange des véhicules pour en caser plus et regrouper les restes en grands trous. Jamais dans l’aréna.</p>
+          {peutModifier && (
+            <div className="grid gap-1.5">
+              <button type="button" className={`${bouton()} w-full`} onClick={() => toutOptimiser()}>Remplir et optimiser</button>
+              <div className="flex flex-wrap gap-1.5">
+                <button type="button" className={bouton()} onClick={() => essaiFictif(190)} title="Ajoute 190 véhicules inventés (nommés ESSAI) et remplit">Essai : 190 fictifs</button>
+                <button type="button" className={bouton()} onClick={() => essaiFictif(240)} title="Plus que la place disponible, pour voir le débordement">Essai : 240</button>
+                {objets.some((o) => o.nom.startsWith("ESSAI ")) && <button type="button" className="min-h-[36px] px-2.5 border-2 border-rouge text-rouge bg-white font-etiquette font-bold text-[14px]" onClick={effacerEssai}>Effacer l’essai</button>}
+              </div>
+            </div>
+          )}
+          {rapport && (
+            <div className="mt-2 text-[13px] grid gap-1">
+              <p><b>{rapport.places}/{rapport.total}</b> placés · voies remplies à <b>{rapport.remplissage} %</b></p>
+              <p className="text-gris-brun">Avant l’amélioration : {rapport.avant.places} placés. Amélioration : {rapport.ameliorations.casesApres} casés en plus, {rapport.ameliorations.deplacements} déplacés, {rapport.ameliorations.echanges} échangés.</p>
+              {!!rapport.trous.length && <p><b>Trous de 15 pi et plus :</b> {rapport.trous.slice(0, 6).map((t) => `${t.batiment} voie ${t.voie} : ${piedsPouces(t.longueur)} long × ${piedsPouces(t.largeur)} large`).join(" · ")}</p>}
+              {!!rapport.nonPlaces.length && <p className="text-rouge"><b>Pas de place ({rapport.nonPlaces.length}) :</b> {rapport.nonPlaces.slice(0, 12).map((v) => `${v.nom} (${piedsPouces(v.l)})`).join(", ")}{rapport.nonPlaces.length > 12 ? "…" : ""}. Ils sont à droite du plan.</p>}
+              <p className="text-gris-brun">{rapport.parBatiment.map((b) => `${b.nom} : ${b.vehicules}`).join(" · ")}</p>
+            </div>
+          )}
+        </section>
 
         <section className="border-[3px] border-encre bg-[#FBF6EC] p-3">
           <h2 className="font-etiquette font-extrabold text-[18px]">Demandes à placer</h2>
