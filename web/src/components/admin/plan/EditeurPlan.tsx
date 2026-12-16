@@ -861,7 +861,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
               <p className="text-gris-brun">Avant l’amélioration : {rapport.avant.places} placés. Amélioration : {rapport.ameliorations.casesApres} casés en plus, {rapport.ameliorations.deplacements} déplacés, {rapport.ameliorations.echanges} échangés.</p>
               {!!rapport.trous.length && <p><b>Trous de 15 pi et plus :</b> {rapport.trous.slice(0, 6).map((t) => `${t.batiment} voie ${t.voie} : ${piedsPouces(t.longueur)} long × ${piedsPouces(t.largeur)} large`).join(" · ")}</p>}
               {!!rapport.nonPlaces.length && <p className="text-rouge"><b>Pas de place ({rapport.nonPlaces.length}) :</b> {rapport.nonPlaces.slice(0, 12).map((v) => `${v.nom} (${piedsPouces(v.l)})`).join(", ")}{rapport.nonPlaces.length > 12 ? "…" : ""}. Ils sont à droite du plan.</p>}
-              {!!rapport.souples.length && <p><b>Zones souples :</b> {rapport.souples.join(" · ")}</p>}
+              {!!rapport.souples?.length && <p><b>Zones souples :</b> {rapport.souples.join(" · ")}</p>}
               <p className="text-gris-brun">{rapport.parBatiment.map((b) => `${b.nom} : ${b.vehicules}`).join(" · ")}</p>
             </div>
           )}
