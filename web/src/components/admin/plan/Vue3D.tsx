@@ -6,7 +6,7 @@ import { batimentDe, type Objet } from "@/lib/plan-remisage";
 
 type P3 = [number, number, number];
 
-export default function Vue3D({ objets, selection, problemes }: { objets: Objet[]; selection: string[]; problemes: Map<string, string[]> }) {
+export default function Vue3D({ objets, selection, problemes, actifRef }: { objets: Objet[]; selection: string[]; problemes: Map<string, string[]>; actifRef?: React.RefObject<boolean> }) {
   const [rotation, setRotation] = useState(0);   // quarts de tour
   const [toits, setToits] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -17,6 +17,7 @@ export default function Vue3D({ objets, selection, problemes }: { objets: Objet[
   useEffect(() => {
     const svg = svgRef.current; if (!svg) return;
     const molette = (e: WheelEvent) => {
+      if (actifRef && !actifRef.current) return;   // inactif : la page défile
       e.preventDefault();
       const delta = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
       const f = Math.exp(-Math.max(-120, Math.min(120, delta)) * 0.0018);
@@ -24,7 +25,7 @@ export default function Vue3D({ objets, selection, problemes }: { objets: Objet[
     };
     svg.addEventListener("wheel", molette, { passive: false });
     return () => svg.removeEventListener("wheel", molette);
-  }, []);
+  }, [actifRef]);
 
   const dessin = useMemo(() => {
     if (!objets.length) return null;

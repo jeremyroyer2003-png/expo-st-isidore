@@ -24,6 +24,7 @@ const CLE_BROUILLON = "plan-remisage-brouillon";
 const NOM_PLAN = "principal";
 const uid = () => Math.random().toString(36).slice(2, 10);
 const arrondi = (v: number) => Math.round(v * 1000) / 1000;
+const NOMS_TYPES: Record<Objet["type"], string> = { batiment: "Bâtiment", vehicule: "Véhicule", interdit: "Zone interdite", plafond: "Plafond bas", poteau: "Poteau" };
 const VEHICULE_DEFAUT = { l: 35, w: 8.5, h: 12 };
 const POTEAU_DEFAUT = 8 / 12;   // 8 po × 8 po
 
@@ -36,6 +37,18 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   const [selection, setSelection] = useState<string[]>([]);
   const [outil, setOutil] = useState<Outil>("choisir");
   const [voir3d, setVoir3d] = useState(true);
+  // Le dessin ne capte la molette et le clavier qu'après un clic dedans ; un clic ailleurs le libère
+  const [actif, setActif] = useState(false);
+  const actifRef = useRef(false);
+  const travailRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const appui = (e: PointerEvent) => {
+      const dedans = !!travailRef.current?.contains(e.target as Node);
+      actifRef.current = dedans; setActif(dedans);
+    };
+    document.addEventListener("pointerdown", appui, true);
+    return () => document.removeEventListener("pointerdown", appui, true);
+  }, []);
   const [aimant, setAimant] = useState(0.5);
   const [aimantObjets, setAimantObjets] = useState(true);
   const [vue, setVue] = useState<Vue>({ z: 1.4, px: 40, py: 40 });
@@ -86,7 +99,7 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
   }, [objets, modifie]);
 
   const problemes = useMemo(() => verifier(objets), [objets]);
-  const choisis = objets.filter((o) => selection.includes(o.id));
+  const choisis = useMemo(() => objets.filter((o) => selection.includes(o.id)), [objets, selection]);
   const seul = choisis.length === 1 ? choisis[0] : null;
 
   // ---------- Conversions écran <-> pieds ----------
@@ -214,6 +227,8 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     const touche = (e: KeyboardEvent) => {
       const cible = e.target as HTMLElement;
       if (cible.closest("input, textarea, select")) return;
+      if (!actifRef.current) return;       // raccourcis seulement quand le dessin est actif
+      if (e.key === "Escape" && !selection.length) { actifRef.current = false; setActif(false); return; }
       const ctrl = e.ctrlKey || e.metaKey;
       const pas = e.shiftKey ? 10 : e.altKey ? 1 / 12 : 1;
       if (ctrl && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) refaire(); else annuler(); }
@@ -238,13 +253,14 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
     };
     window.addEventListener("keydown", touche);
     return () => window.removeEventListener("keydown", touche);
-  }, [annuler, refaire, dupliquer, supprimer, deplacer, pivoter, toutVoir, objets, peutModifier]);
+  }, [annuler, refaire, dupliquer, supprimer, deplacer, pivoter, toutVoir, objets, peutModifier, selection.length]);
 
   // ---------- Souris ----------
   // Molette : écouteur natif non passif, sinon la page défile en même temps que le zoom (effet « en double »)
   useEffect(() => {
     const svg = svgRef.current, zone = zone2dRef.current; if (!svg || !zone) return;
     const molette = (e: WheelEvent) => {
+      if (!actifRef.current) return;       // dessin inactif : la molette fait défiler la page
       e.preventDefault();
       const r = svg.getBoundingClientRect();
       const mx = e.clientX - r.left, my = e.clientY - r.top;
@@ -433,11 +449,32 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
           <span className="ml-auto" />
           {peutModifier && <button type="button" className="min-h-[36px] px-3 border-2 border-encre bg-rouge text-creme font-etiquette font-bold uppercase text-[14px] disabled:opacity-50" onClick={enregistrer} disabled={envoi || tableManquante}>{envoi ? "Envoi…" : modifie ? "Enregistrer ●" : "Enregistrer"}</button>}
         </div>
+        <section className="mt-2 border-[3px] border-encre bg-[#FBF6EC] px-3 py-2" aria-label="Propriétés">
+          
+          {!choisis.length && <p className="text-[14px] text-gris-brun"><b>Propriétés :</b> cliquez un objet dans le plan pour changer son nom, sa position, ses mesures et sa hauteur. Les mesures se tapent comme « 35 », « 35.5 » ou « 35’6 ».</p>}
+          {seul && <Proprietes o={seul} modifiable={peutModifier} majObjet={majObjet} problemes={problemes.get(seul.id)} ajouter={(nv) => { changer((os) => [...os, ...nv]); setSelection([seul.id, ...nv.map((x) => x.id)]); }} />}
+          {choisis.length > 1 && (
+            <div className="flex flex-wrap items-center gap-2 text-[14px]">
+              <p><b>{choisis.length}</b> objets choisis.</p>
+              {peutModifier && <div className="flex flex-wrap gap-1.5"><button type="button" className={bouton()} onClick={() => aligner("gauche")}>Aligner à gauche</button><button type="button" className={bouton()} onClick={() => aligner("haut")}>Aligner en haut</button></div>}
+            </div>
+          )}
+          {peutModifier && !!choisis.length && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <button type="button" className={bouton()} onClick={pivoter}>Pivoter 90°</button>
+              <button type="button" className={bouton()} onClick={dupliquer}>Dupliquer</button>
+              <button type="button" className="min-h-[36px] px-2.5 border-2 border-rouge text-rouge bg-white font-etiquette font-bold text-[14px]" onClick={supprimer}>Effacer</button>
+            </div>
+          )}
+        </section>
         {message && <p role="status" className={`mt-2 border-l-4 px-3 py-1.5 text-[14px] ${message.ok ? "border-olive bg-[#EEF1DF]" : "border-rouge bg-[#F7E3DE]"}`}>{message.texte}</p>}
 
         {/* Zone de dessin */}
-        <div className={`mt-2 grid gap-2 ${voir3d ? "lg:grid-cols-2" : ""}`}>
-        <div ref={zone2dRef} className="h-[62vh] min-h-[420px] border-[3px] border-encre bg-white relative overflow-hidden overscroll-contain">
+        <div ref={travailRef} className={`mt-2 grid gap-2 p-1 transition-colors ${actif ? "bg-rouge" : "bg-transparent"} ${voir3d ? "lg:grid-cols-2" : ""}`}>
+        <p className={`lg:col-span-2 px-1 text-[13px] font-etiquette font-bold ${actif ? "text-creme" : "text-gris-brun"}`}>
+          {actif ? "Dessin actif : molette = zoom, raccourcis clavier. Cliquez à l’extérieur (ou Échap) pour revenir à la page." : "Cliquez dans le dessin pour travailler dedans. Avant ça, la molette fait défiler la page normalement."}
+        </p>
+        <div ref={zone2dRef} className="h-[62vh] min-h-[420px] border-[3px] border-encre bg-white relative overflow-hidden">
           <span className="pointer-events-none absolute right-2 top-2 z-10 bg-white/80 px-1.5 font-etiquette font-bold text-[12px] uppercase">Plan 2D</span>
             <svg ref={svgRef} className={`h-full w-full touch-none select-none ${curseurOutil}`}
               onPointerDown={surAppui} onPointerMove={surMouvement} onPointerUp={surRelache} onPointerLeave={() => setCurseur(null)}
@@ -528,8 +565,8 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
             </svg>
         </div>
         {voir3d && (
-          <div className="h-[62vh] min-h-[420px] border-[3px] border-encre bg-white relative overflow-hidden overscroll-contain">
-            <Vue3D objets={objets} selection={selection} problemes={problemes} />
+          <div className="h-[62vh] min-h-[420px] border-[3px] border-encre bg-white relative overflow-hidden">
+            <Vue3D objets={objets} selection={selection} problemes={problemes} actifRef={actifRef} />
           </div>
         )}
         </div>
@@ -557,24 +594,6 @@ export default function EditeurPlan({ initial, majLe, peutModifier, demandes, ta
 
       {/* Panneau de droite */}
       <aside className="grid content-start gap-4 md:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-1">
-        <section className="border-[3px] border-encre bg-[#FBF6EC] p-3">
-          <h2 className="font-etiquette font-extrabold text-[18px] mb-2">Propriétés</h2>
-          {!choisis.length && <p className="text-[14px] text-gris-brun">Cliquez un bâtiment ou un véhicule. Les mesures se tapent comme « 35 », « 35.5 » ou « 35’6 ».</p>}
-          {seul && <Proprietes o={seul} modifiable={peutModifier} majObjet={majObjet} problemes={problemes.get(seul.id)} ajouter={(nv) => { changer((os) => [...os, ...nv]); setSelection([seul.id, ...nv.map((x) => x.id)]); }} />}
-          {choisis.length > 1 && (
-            <div className="grid gap-2 text-[14px]">
-              <p><b>{choisis.length}</b> objets choisis.</p>
-              {peutModifier && <div className="flex flex-wrap gap-1.5"><button type="button" className={bouton()} onClick={() => aligner("gauche")}>Aligner à gauche</button><button type="button" className={bouton()} onClick={() => aligner("haut")}>Aligner en haut</button></div>}
-            </div>
-          )}
-          {peutModifier && !!choisis.length && (
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              <button type="button" className={bouton()} onClick={pivoter}>Pivoter 90°</button>
-              <button type="button" className={bouton()} onClick={dupliquer}>Dupliquer</button>
-              <button type="button" className="min-h-[36px] px-2.5 border-2 border-rouge text-rouge bg-white font-etiquette font-bold text-[14px]" onClick={supprimer}>Effacer</button>
-            </div>
-          )}
-        </section>
 
         <section className="border-[3px] border-encre bg-[#FBF6EC] p-3">
           <h2 className="font-etiquette font-extrabold text-[18px]">Demandes à placer</h2>
@@ -635,13 +654,14 @@ function Proprietes({ o, modifiable, majObjet, problemes, ajouter }: { o: Objet;
   const champ = "w-full min-h-[36px] border-2 border-encre bg-white px-2 text-[15px]";
   const etiq = "block font-etiquette font-bold uppercase text-[12px] text-gris-brun";
   return (
-    <div className="grid gap-2">
-      <label><span className={etiq}>Nom</span>
+    <div className="flex flex-wrap items-end gap-2">
+      <span className="self-center border-2 border-encre bg-kraft px-1.5 py-0.5 font-etiquette font-bold uppercase text-[12px]">{NOMS_TYPES[o.type]}</span>
+      <label className="w-[190px]"><span className={etiq}>Nom</span>
         <input key={`${o.id}-nom-${o.nom}`} defaultValue={o.nom} disabled={!modifiable} className={champ}
           onBlur={(e) => e.target.value.trim() && e.target.value !== o.nom && majObjet(o.id, { nom: e.target.value.trim() })}
           onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
       </label>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="contents">
         <Mesure key={`${o.id}-1008-${o.x}`} etiquette="X (ouest → est)" valeur={o.x} modifiable={modifiable} surChange={(v) => v != null && majObjet(o.id, { x: v })} />
         <Mesure key={`${o.id}-3389-${o.y}`} etiquette="Y (nord → sud)" valeur={o.y} modifiable={modifiable} surChange={(v) => v != null && majObjet(o.id, { y: v })} />
         <Mesure key={`${o.id}-8266-${o.l}`} etiquette="Longueur" valeur={o.l} min={0.5} modifiable={modifiable} surChange={(v) => v != null && majObjet(o.id, { l: v })} />
@@ -649,11 +669,11 @@ function Proprietes({ o, modifiable, majObjet, problemes, ajouter }: { o: Objet;
         {(o.type === "batiment" || o.type === "vehicule" || o.type === "plafond") && <Mesure key={`${o.id}-5002-${o.h}`} etiquette={o.type === "vehicule" ? "Hauteur" : "Hauteur libre"} valeur={o.h} min={0.5} modifiable={modifiable} surChange={(v) => v != null && majObjet(o.id, { h: v })} />}
         {o.type === "batiment" && <Mesure key={`${o.id}-9340-${o.faite ?? null}`} etiquette="Faîte (vide = plat)" valeur={o.faite ?? null} min={0} modifiable={modifiable} vide surChange={(v) => majObjet(o.id, { faite: v })} />}
       </div>
-      {o.type === "interdit" && <p className="text-[13px] text-gris-brun">Aucun véhicule ne peut être placé ici (allée, porte, panneau électrique…).</p>}
-      {o.type === "plafond" && <p className="text-[13px] text-gris-brun">Seuls les véhicules plus bas que cette hauteur (moins ½ po) peuvent aller dessous.</p>}
+      {o.type === "interdit" && <p className="basis-full text-[13px] text-gris-brun">Aucun véhicule ne peut être placé ici (allée, porte, panneau électrique…).</p>}
+      {o.type === "plafond" && <p className="basis-full text-[13px] text-gris-brun">Seuls les véhicules plus bas que cette hauteur (moins ½ po) peuvent aller dessous.</p>}
       {o.type === "poteau" && modifiable && <Repeter o={o} ajouter={ajouter} />}
-      {o.note && <p className="text-[13px] text-gris-brun">{o.note}</p>}
-      {problemes?.length ? <ul className="border-l-4 border-rouge bg-[#F7E3DE] px-2 py-1 text-[13px]">{problemes.map((p) => <li key={p}>⚠ {p}</li>)}</ul> : o.type === "vehicule" ? <p className="text-[13px] text-olive-fonce">✓ Dégagements respectés</p> : null}
+      {o.note && <p className="basis-full text-[13px] text-gris-brun">{o.note}</p>}
+      {problemes?.length ? <ul className="basis-full border-l-4 border-rouge bg-[#F7E3DE] px-2 py-1 text-[13px]">{problemes.map((p) => <li key={p}>⚠ {p}</li>)}</ul> : o.type === "vehicule" ? <p className="self-center text-[13px] text-olive-fonce">✓ Dégagements respectés</p> : null}
     </div>
   );
 }
@@ -669,8 +689,8 @@ function Mesure({ etiquette, valeur, surChange, modifiable, min, vide }: { etiqu
     if (Math.abs(v - (valeur ?? NaN)) > 1e-6 || valeur == null) surChange(Math.round(v * 1000) / 1000);
   };
   return (
-    <label>
-      <span className="block font-etiquette font-bold uppercase text-[12px] text-gris-brun">{etiquette}</span>
+    <label className="w-[118px]">
+      <span className="block font-etiquette font-bold uppercase text-[12px] text-gris-brun truncate">{etiquette}</span>
       <input value={texte} disabled={!modifiable} onChange={(e) => setTexte(e.target.value)} onBlur={appliquer}
         onKeyDown={(e) => { if (e.key === "Enter") appliquer(); if (e.key === "Escape") setTexte(valeur == null ? "" : piedsPouces(valeur)); }}
         aria-invalid={erreur} className={`w-full min-h-[36px] border-2 bg-white px-2 text-[15px] ${erreur ? "border-rouge" : "border-encre"}`} />
@@ -697,7 +717,7 @@ function Repeter({ o, ajouter }: { o: Objet; ajouter: (os: Objet[]) => void }) {
     })));
   };
   return (
-    <fieldset className="border-2 border-encre/30 p-2">
+    <fieldset className="basis-full sm:basis-auto border-2 border-encre/30 p-2">
       <legend className="px-1 font-etiquette font-bold text-[14px]">Répéter ce poteau</legend>
       <div className="grid grid-cols-3 gap-2">
         <label><span className={etiq}>Copies</span><input value={n} onChange={(e) => setN(e.target.value)} inputMode="numeric" className={champ} /></label>
