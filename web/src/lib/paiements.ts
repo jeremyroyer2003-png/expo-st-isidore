@@ -21,6 +21,8 @@ export type Recapitulatif = {
   ensuite?: string[];
   /** Liens utiles (calendrier, annulation). */
   liens?: { texte: string; url: string }[];
+  /** Billets : encadré « Internet et LTE pas fiables pendant l'Expo ». */
+  avisReseau?: boolean;
 };
 
 

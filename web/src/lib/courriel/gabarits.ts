@@ -1,6 +1,7 @@
 // Gabarits de courriels (français). Chaque fonction renvoie { sujet, html, texte, gabarit }.
 // Mise en page simple en tableaux et styles en ligne : c'est ce que les logiciels de courriel lisent le mieux.
 import { env } from "@/lib/env";
+import { AVIS_RESEAU } from "@/lib/avis-reseau";
 import { argent } from "@/lib/format";
 
 type Ligne = [string, string];
@@ -77,16 +78,30 @@ export const rappelAttente = (o: { titre: string; depuis: string; noms: string[]
   });
 
 // ---------- Billets (tire de tracteurs et autres événements) ----------
+const AVIS = `${AVIS_RESEAU.titre.toUpperCase()} : ${AVIS_RESEAU.texte}`;
+
 export const billetsConfirmes = (o: { nom: string; evenement: string; lignes: Ligne[]; billets: { qr: string; legende: string }[]; lien: string; montant: number }) =>
   mise_en_page({
     gabarit: "billets_confirmes",
     sujet: `Vos billets : ${o.evenement}`,
     titre: "Vos billets sont prêts",
-    intro: [`Merci, ${o.nom}! Votre paiement de ${argent(o.montant)} est reçu.`, "Présentez un code QR par personne à l'entrée, sur votre cellulaire ou imprimé."],
+    intro: [`Merci, ${o.nom}! Votre paiement de ${argent(o.montant)} est reçu.`, AVIS, "Vos codes QR sont aussi en pièces jointes : enregistrez-les sur votre cellulaire dès maintenant. Un code QR par personne, au scan à l'entrée."],
     lignes: o.lignes,
     images: o.billets.map((b) => ({ src: b.qr, alt: `Code QR du billet ${b.legende}`, legende: b.legende })),
-    bouton: { texte: "Voir mes billets", url: o.lien },
-    fin: ["Gardez ce courriel : le bouton ci-dessus affiche vos billets en tout temps.", "Si les images ne s'affichent pas, touchez « Voir mes billets »."],
+    bouton: { texte: "Ouvrir et enregistrer mes billets", url: o.lien },
+    fin: ["La veille de l'événement, on vous renvoie vos billets par courriel.", "Si les images ne s'affichent pas, ouvrez les pièces jointes ou touchez le bouton ci-dessus."],
+  });
+
+/** Courriel de la veille : mêmes billets, avec l'avertissement en premier. */
+export const billetsRappel = (o: { nom: string; evenement: string; quand: string; billets: { qr: string; legende: string }[]; lien: string }) =>
+  mise_en_page({
+    gabarit: "billets_rappel",
+    sujet: `Rappel : vos billets pour ${o.evenement}`,
+    titre: "C'est bientôt! Vos billets",
+    intro: [`Bonjour ${o.nom}, on vous attend ${o.quand}.`, AVIS, "Avant de partir, pendant que vous avez Internet : ouvrez les pièces jointes ou le bouton ci-dessous et enregistrez vos billets sur votre cellulaire, ou imprimez-les."],
+    images: o.billets.map((b) => ({ src: b.qr, alt: `Code QR du billet ${b.legende}`, legende: b.legende })),
+    bouton: { texte: "Ouvrir et enregistrer mes billets", url: o.lien },
+    fin: ["Un code QR par personne, au scan à l'entrée."],
   });
 
 export const billetsAdmin = (lignes: Ligne[]) =>

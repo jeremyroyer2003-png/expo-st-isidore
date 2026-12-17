@@ -1,6 +1,7 @@
 // Billetterie (migration 0015) : lecture de l'offre, détail d'une commande, effets du paiement.
 // Serveur seulement. Les codes QR et leur signature sont dans lib/billets.ts.
 import type { SupabaseClient } from "@supabase/supabase-js";
+import QRCode from "qrcode";
 import { aviser } from "@/lib/avis";
 import { codeBillet, numeroBillet } from "@/lib/billets";
 import { envoyerCourriel } from "@/lib/courriel";
@@ -97,9 +98,9 @@ export async function appliquerPaiementBillets(p: { id: string; objet_id: string
     return;
   }
   await Promise.all([
-    envoyerCourriel({ a: d.courriel, ...G.billetsConfirmes({
+    envoyerCourriel({ a: d.courriel, pieces: await piecesQr(d), ...G.billetsConfirmes({
       nom: d.nom, evenement: d.billetterie.nom, montant: d.montant_cents, lignes: resume(d), lien: `${env.urlSite}${cheminBillets(d.id)}`,
-      billets: d.billets.map((b) => ({ qr: urlQr(b.id), legende: `${b.numero} · ${b.libelle} · ${b.seance}` })),
+      billets: imagesCourriel(d),
     }) }),
     aviser("billets", G.billetsAdmin([["Nom", d.nom], ["Courriel", d.courriel], ["Téléphone", d.telephone], ...resume(d)]),
       { titre: "Billets vendus", corps: `${d.nom} : ${d.billets.length} billet${d.billets.length > 1 ? "s" : ""}, ${argent(d.montant_cents)}`, url: "/admin/billetterie" }),
@@ -115,10 +116,76 @@ export async function recapitulatifBillets(commandeId: string) {
   return {
     titre: "Vos billets sont prêts",
     lignes: resume(d),
-    message: `Vos billets (un code QR par personne) sont aussi envoyés à ${d.courriel}.`,
-    ensuite: ["À l'entrée, présentez les codes QR sur votre cellulaire ou imprimés.", "Gardez le courriel : il contient le lien vers vos billets."],
-    liens: [{ texte: "Voir mes billets", url: cheminBillets(d.id) }],
+    message: `Vos billets (un code QR par personne) sont aussi envoyés à ${d.courriel}, en pièces jointes.`,
+    avisReseau: true,
+    ensuite: ["Maintenant, pendant que vous avez Internet : ouvrez vos billets et enregistrez-les sur votre cellulaire (ou imprimez-les).", "À l'entrée, présentez un code QR par personne au scan.", "La veille, on vous renvoie vos billets par courriel, au cas où."],
+    liens: [{ texte: "Ouvrir et enregistrer mes billets", url: cheminBillets(d.id) }],
   };
+}
+
+/** Images du courriel (adresse signée vers le PNG du QR) : billets valides seulement. */
+const imagesCourriel = (d: CommandeDetail) =>
+  d.billets.filter((b) => b.statut === "valide").map((b) => ({ qr: urlQr(b.id), legende: `${b.numero} · ${b.libelle} · ${b.seance}` }));
+
+/** Codes QR en pièces jointes PNG : une fois le courriel reçu, ils s'ouvrent sans Internet. */
+async function piecesQr(d: CommandeDetail) {
+  return Promise.all(d.billets.filter((b) => b.statut === "valide").map(async (b) => ({
+    nom: `Billet ${b.numero} - ${b.libelle}`.replace(/[^\p{L}\p{N} .-]/gu, "") + ".png",
+    contenu: (await QRCode.toBuffer(b.code, { type: "png", errorCorrectionLevel: "M", margin: 2, width: 600 })).toString("base64"),
+  })));
+}
+
+// ---------- Rappel la veille ----------
+const H = 3600 * 1000;
+/** Fenêtre : séances qui commencent dans les 40 prochaines heures (avec la pause de nuit, ça part la veille). */
+const VEILLE = 40 * H;
+/** Achats trop récents : le courriel de confirmation vient de partir. */
+const TROP_RECENT = 6 * H;
+/** Par passage (chaque heure) : garde l'appel court et respecte la limite d'envoi du fournisseur de courriel. */
+const PAR_PASSAGE = 12;
+export const REGLE_VEILLE = "billets-veille";
+
+/**
+ * Renvoie les billets par courriel la veille de l'événement (une fois par commande, même pour un forfait 2 soirs).
+ * Appelé par lancerRappels (lib/rappels.ts), donc jamais la nuit. `essai` : compte seulement, rien n'est envoyé ni noté.
+ */
+export async function rappelsVeilleBillets({ essai = false, maintenant = new Date() } = {}): Promise<{ aEnvoyer: number; envoyes: number }> {
+  const sb = supabaseService();
+  const { data: seances, error } = await sb.from("seances_billet").select("id, billetterie_id, nom, debut")
+    .gt("debut", maintenant.toISOString()).lte("debut", new Date(maintenant.getTime() + VEILLE).toISOString()).order("debut");
+  if (error || !seances?.length) return { aEnvoyer: 0, envoyes: 0 };
+  const [{ data: commandes }, { data: deja }] = await Promise.all([
+    sb.from("commandes_billets").select("id, billetterie_id").eq("statut", "payee")
+      .in("billetterie_id", [...new Set(seances.map((s) => s.billetterie_id as string))])
+      .lt("cree_le", new Date(maintenant.getTime() - TROP_RECENT).toISOString()).order("cree_le").limit(2000),
+    sb.from("rappels_envoyes").select("objet_id").eq("regle", REGLE_VEILLE),
+  ]);
+  const fait = new Set((deja ?? []).map((r) => r.objet_id as string));
+  const restantes = (commandes ?? []).filter((k) => !fait.has(k.id as string));
+  let envoyes = 0, aEnvoyer = 0;
+  for (const k of restantes) {
+    if (envoyes >= PAR_PASSAGE) { aEnvoyer++; continue; }
+    const d = await detailCommande(k.id as string);
+    if (!d) continue;
+    // La première séance proche pour laquelle cette commande a un billet valide (un forfait vaut pour toutes)
+    const valides = d.billets.filter((b) => b.statut === "valide");
+    const premiere = seances.find((s) => s.billetterie_id === d.billetterie.id && valides.some((b) => b.seanceId === null || b.seanceId === s.id));
+    if (!premiere) continue;
+    aEnvoyer++;
+    if (essai) continue;
+    const quand = `${dateLongue(premiere.debut as string)}, ${heure(premiere.debut as string)}`;
+    const ok = await envoyerCourriel({ a: d.courriel, pieces: await piecesQr(d), ...G.billetsRappel({
+      nom: d.nom, evenement: d.billetterie.nom, quand, lien: `${env.urlSite}${cheminBillets(d.id)}`, billets: imagesCourriel(d),
+    }) });
+    // Noté seulement si le courriel est parti : un échec sera retenté au prochain passage
+    if (ok) {
+      await sb.from("rappels_envoyes").upsert({ objet_id: d.id, regle: REGLE_VEILLE }, { onConflict: "objet_id,regle", ignoreDuplicates: true });
+      envoyes++;
+      aEnvoyer--;
+      await new Promise((r) => setTimeout(r, 550));
+    }
+  }
+  return { aEnvoyer, envoyes };
 }
 
 export const dateSeance = (s: { debut: string }) => `${dateLongue(s.debut)}, ${heure(s.debut)}`;

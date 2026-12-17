@@ -3,6 +3,8 @@ import QRCode from "qrcode";
 import { detailCommande, lireJetonBillets } from "@/lib/billetterie";
 import { supabaseConfigure } from "@/lib/env";
 import { argent } from "@/lib/format";
+import AvisReseau from "@/components/reservation/AvisReseau";
+import EnregistrerBillets from "@/components/reservation/EnregistrerBillets";
 import BoutonImprimer from "@/components/site/BoutonImprimer";
 
 export const metadata: Metadata = { title: "Mes billets", robots: { index: false } };
@@ -36,8 +38,13 @@ export default async function Page({ params }: { params: Promise<{ jeton: string
           ) : (
             <>
               <div className="max-w-[680px] mb-6 no-print">
-                <p className="text-[18px]">Bonjour {d.nom}. Présentez <strong>un code par personne</strong> à l&apos;entrée, sur votre cellulaire ou imprimé. {argent(d.montant_cents)} payé.</p>
-                <p className="mt-3"><BoutonImprimer /></p>
+                <p className="text-[18px]">Bonjour {d.nom}. Présentez <strong>un code par personne</strong> au scan, à l&apos;entrée. {argent(d.montant_cents)} payé.</p>
+                <AvisReseau className="my-5" />
+                <div className="flex flex-wrap items-start gap-3">
+                  <EnregistrerBillets evenement={d.billetterie.nom} nom={d.nom} billets={valides.map((b, i) => ({ svg: qr[i], numero: b.numero, libelle: b.libelle, seance: b.seance }))} />
+                  <BoutonImprimer />
+                </div>
+                <p className="mt-3 text-[16px] text-gris-brun">Ou faites une capture d&apos;écran de chaque code ci-dessous.</p>
               </div>
               <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 billets-qr">
                 {valides.map((b, i) => (

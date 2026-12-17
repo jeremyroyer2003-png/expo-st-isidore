@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import AvisReseau from "@/components/reservation/AvisReseau";
 import BoutonImprimer from "@/components/site/BoutonImprimer";
 import { finaliserSession, type Recapitulatif } from "@/lib/paiements";
 
@@ -34,8 +35,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               <>
                 {recap.lignes.length > 0 && (
                   <dl className="grid gap-2 mb-5 border-y-2 border-dashed border-encre py-4">
-                    {recap.lignes.map(([k, v]) => (
-                      <div key={k} className="flex justify-between gap-4 text-[18px]">
+                    {recap.lignes.map(([k, v], i) => (
+                      <div key={`${i}-${k}`} className="flex justify-between gap-4 text-[18px]">
                         <dt className="text-gris-brun">{k}</dt>
                         <dd className="font-bold text-encre text-right">{v}</dd>
                       </div>
@@ -43,6 +44,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                   </dl>
                 )}
                 <p className="text-[18px]">{recap.message}</p>
+                {recap.avisReseau && <AvisReseau className="mt-5" />}
                 {recap.lignes.length > 0 && <p className="tampon-paye" aria-hidden="true">Payé</p>}
                 {recap.ensuite?.length ? (
                   <div className="mt-6 border-t-2 border-dashed border-encre pt-5">

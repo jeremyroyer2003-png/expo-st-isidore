@@ -123,3 +123,9 @@ L'antirançongiciel Acronis de l'ordinateur surveille les programmes qui lisent 
 - Photo vivante du Saloon (Higgsfield) sur la page Location.
 - Taxes : mises de côté par Jérémy.
 - Carte blanche : héros de l'accueil plus lisible, recherche de client avec fiche, export Excel, plan du palais par numéro sur téléphone, présentation pour le comité (`docs/PRESENTATION-COMITE.md`). Détail : `REPRISE.md`, section 2 e.
+
+## 17 décembre 2026 : billetterie de la tire (codes QR, scanner hors ligne)
+
+- Billetterie avec codes QR signés (migration 0015, roulée par Jérémy), page Scanner qui marche sans Internet, liste papier, export, remboursement. Testée de bout en bout en local (Stripe test, version de production hors ligne); données ESSAI effacées.
+- Pas d'Internet ni de LTE fiable sur le terrain pendant l'Expo : avertissement partout (achat, remerciement, Mes billets, courriels), bouton « Enregistrer mes billets sur mon cellulaire » (une image PNG par billet), codes QR en pièces jointes du courriel, et courriel de rappel la veille (envoyé par la fonction horaire des rappels, 12 commandes par passage).
+- À faire avant les vraies ventes : webhook Stripe en production; dates et prix 2027 entrés par Jérémy dans l'admin.

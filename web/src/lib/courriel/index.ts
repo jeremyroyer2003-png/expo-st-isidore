@@ -7,6 +7,8 @@ export type Courriel = {
   html: string;
   texte: string;
   gabarit: string;
+  /** Pièces jointes (ex. codes QR des billets, qui s'ouvrent ensuite sans Internet). Contenu en base64. */
+  pieces?: { nom: string; contenu: string }[];
 };
 
 /** Un fournisseur sait envoyer un courriel. Pour en ajouter un, implémenter cette interface. */
@@ -19,7 +21,7 @@ export interface FournisseurCourriel {
 const fournisseurConsole: FournisseurCourriel = {
   nom: "console",
   async envoyer(c) {
-    console.info(`\n[courriel simulé] À : ${c.a}\nSujet : ${c.sujet}\n${c.texte}\n`);
+    console.info(`\n[courriel simulé] À : ${c.a}\nSujet : ${c.sujet}${c.pieces?.length ? ` (${c.pieces.length} pièce(s) jointe(s))` : ""}\n${c.texte}\n`);
   },
 };
 
@@ -30,7 +32,8 @@ const fournisseurResend: FournisseurCourriel = {
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${env.resendCle}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: env.courrielExpediteur, to: [c.a], subject: c.sujet, html: c.html, text: c.texte }),
+      body: JSON.stringify({ from: env.courrielExpediteur, to: [c.a], subject: c.sujet, html: c.html, text: c.texte,
+        ...(c.pieces?.length ? { attachments: c.pieces.map((p) => ({ filename: p.nom, content: p.contenu })) } : {}) }),
     });
     if (!r.ok) throw new Error(`Resend a répondu ${r.status} : ${await r.text()}`);
   },
@@ -42,9 +45,9 @@ function fournisseur(): FournisseurCourriel {
 
 /**
  * Envoie (ou simule) un courriel et l'inscrit dans la boîte d'envoi de l'admin.
- * Un échec d'envoi ne bloque jamais une réservation : il est noté et visible dans l'admin.
+ * Un échec d'envoi ne bloque jamais une réservation : il est noté et visible dans l'admin. Renvoie false en cas d'échec.
  */
-export async function envoyerCourriel(c: Courriel): Promise<void> {
+export async function envoyerCourriel(c: Courriel): Promise<boolean> {
   const f = fournisseur();
   let statut: "journalise" | "envoye" | "echec" = f.nom === "console" ? "journalise" : "envoye";
   let erreur: string | null = null;
@@ -59,13 +62,14 @@ export async function envoyerCourriel(c: Courriel): Promise<void> {
     destinataire: c.a,
     sujet: c.sujet,
     html: c.html,
-    texte: c.texte,
+    texte: c.texte + (c.pieces?.length ? `\n\n[Pièces jointes : ${c.pieces.map((p) => p.nom).join(", ")}]` : ""),
     gabarit: c.gabarit,
     fournisseur: f.nom,
     statut,
     erreur,
   });
   if (error) console.error("[courriel] boîte d'envoi :", error.message);
+  return statut !== "echec";
 }
 
 /** Envoie au client et à l'administration en même temps. */

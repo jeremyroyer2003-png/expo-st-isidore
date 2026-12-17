@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import FormulaireSimple from "@/components/formulaires/FormulaireSimple";
 import { acheterBillets } from "@/actions/billets";
+import AvisReseau from "@/components/reservation/AvisReseau";
 
 export type OffreBillets = {
   id: string;
@@ -70,6 +71,7 @@ export default function FormulaireBillets({ offre }: { offre: OffreBillets }) {
           <span>J&apos;accepte que l&apos;Expo St-Isidore utilise ces renseignements pour mes billets, selon sa <Link href="/confidentialite">politique de confidentialité</Link>.</span>
         </label>
       </fieldset>
+      <AvisReseau className="mb-5" />
       <p className="note">Paiement sécurisé par Stripe. Vous recevez un code QR par billet, par courriel.</p>
     </FormulaireSimple>
   );

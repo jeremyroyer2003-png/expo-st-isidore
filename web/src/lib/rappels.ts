@@ -5,12 +5,14 @@
 //  - Une demande qui attend une action depuis 24 h : avis aux responsables de sa section.
 //  - Toujours là après 3 jours : avis aussi aux gestionnaires et au super-admin (ça traîne).
 //  - Paiement pas reçu 7 jours après l'approbation : avis aux responsables (relancer le client).
+//  - Billetterie : la veille d'une soirée, chaque acheteur reçoit ses billets de nouveau (lib/billetterie.ts).
 // Un seul avis par section et par règle à chaque passage (« 3 demandes de remisage attendent… »),
 // jamais deux fois pour la même demande, et rien entre 21 h et 7 h (ce qui attend part le matin).
 import { envoyerCourriel } from "@/lib/courriel";
 import { rappelAttente } from "@/lib/courriel/gabarits";
 import { env } from "@/lib/env";
 import { pousser, SECTIONS, type Section } from "@/lib/avis";
+import { rappelsVeilleBillets } from "@/lib/billetterie";
 import { supabaseService } from "@/lib/supabase/serveur";
 
 const H = 3600 * 1000;
@@ -57,7 +59,7 @@ export function heureQuebec(d = new Date()) {
 export const estLaNuit = (d = new Date()) => { const h = heureQuebec(d); return h >= NUIT.debut || h < NUIT.fin; };
 
 type Envoi = { regle: string; section: Section; titre: string; corps: string; depuis: string; noms: string[]; destinataires: string[]; ids: string[] };
-export type Bilan = { nuit: boolean; essai: boolean; envois: Envoi[] };
+export type Bilan = { nuit: boolean; essai: boolean; envois: Envoi[]; billets?: { aEnvoyer: number; envoyes: number } };
 
 /**
  * Cherche ce qui attend trop longtemps et avertit. `essai` : calcule seulement (rien n'est envoyé ni noté).
@@ -93,14 +95,16 @@ export async function lancerRappels({ essai = false, maintenant = new Date() } =
       corps: `${depuis} · ${noms.slice(0, 3).join(", ")}${noms.length > 3 ? ` et ${noms.length - 3} autre(s)` : ""}`,
     });
   }
-  if (essai) return { nuit, essai, envois };
+  // Courriels « vos billets, la veille » aux acheteurs (une erreur ici ne bloque pas les autres rappels)
+  const billets = await rappelsVeilleBillets({ essai, maintenant }).catch((e) => { console.error("[rappels] billets :", (e as Error).message); return undefined; });
+  if (essai) return { nuit, essai, envois, billets };
 
   for (const e of envois) {
     await envoyer(e, profils ?? []);
     // Noté seulement après l'envoi : un échec sera retenté au prochain passage
     await sb.from("rappels_envoyes").upsert(e.ids.map((id) => ({ objet_id: id, regle: e.regle })), { onConflict: "objet_id,regle", ignoreDuplicates: true });
   }
-  return { nuit, essai, envois };
+  return { nuit, essai, envois, billets };
 }
 
 async function envoyer(e: Envoi, profils: { id: string; courriel: string; nom: string }[]) {
