@@ -23,7 +23,7 @@ type Glisse =
   | { mode: "deplacer"; depart: Pt; origines: Map<string, Pt>; bouge: boolean }
   | { mode: "poignee"; id: string; coin: number; origine: Objet }
   | { mode: "dessin"; depart: Pt; fin: Pt }
-  | { mode: "boite"; depart: Pt; fin: Pt }
+  | { mode: "boite"; depart: Pt; fin: Pt; surId?: string }
   | { mode: "pince"; d0: number; c0: Pt; vue: Vue };   // deux doigts : zoom et déplacement de la vue
 
 const CLE_BROUILLON = "plan-remisage-brouillon";
@@ -521,18 +521,24 @@ export default function EditeurPlan({ initial, majLe: majLeInitial, peutModifier
       setGlisse({ mode: "pan", depart: { x: e.clientX, y: e.clientY }, vue });
       return;
     }
+    // Ctrl (ou Cmd, ou Maj) : ajouter ou retirer de la sélection, comme dans Windows
+    const ajout = e.shiftKey || e.ctrlKey || e.metaKey;
+    // Ctrl + glisser qui part d'un bâtiment (ou d'une zone) trace une boîte : on veut choisir les véhicules dedans, pas le bâtiment
+    if (id && ajout && objets.find((o) => o.id === id)?.type !== "vehicule") {
+      setGlisse({ mode: "boite", depart: p, fin: p, surId: id }); return;
+    }
     if (id) {
       let sel = selection;
-      if (e.shiftKey) sel = selection.includes(id) ? selection.filter((s) => s !== id) : [...selection, id];
+      if (ajout) sel = selection.includes(id) ? selection.filter((s) => s !== id) : [...selection, id];
       else if (!selection.includes(id)) sel = [id];
       setSelection(sel);
-      if (peutModifier && !e.shiftKey) {
+      if (peutModifier && !ajout) {
         const origines = new Map(objets.filter((o) => sel.includes(o.id)).map((o) => [o.id, { x: o.x, y: o.y }]));
         setGlisse({ mode: "deplacer", depart: p, origines, bouge: false });
       }
       return;
     }
-    if (e.shiftKey) { setGlisse({ mode: "boite", depart: p, fin: p }); return; }
+    if (ajout) { setGlisse({ mode: "boite", depart: p, fin: p }); return; }
     setSelection([]);
     setGlisse({ mode: "pan", depart: { x: e.clientX, y: e.clientY }, vue });
   };
@@ -613,7 +619,15 @@ export default function EditeurPlan({ initial, majLe: majLeInitial, peutModifier
     } else if (glisse?.mode === "boite") {
       const a = glisse.depart, b = versPieds(e);
       const x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y);
-      setSelection(objets.filter((o) => o.x >= x0 && o.y >= y0 && o.x + o.l <= x1 && o.y + o.w <= y1).map((o) => o.id));
+      const surId = glisse.surId;
+      if (surId && Math.hypot(x1 - x0, y1 - y0) * vue.z < 4) {
+        // Simple Ctrl + clic sur un bâtiment : l'ajouter ou le retirer
+        setSelection((sel) => sel.includes(surId) ? sel.filter((s) => s !== surId) : [...sel, surId]);
+      } else {
+        // La boîte s'ajoute à ce qui était déjà choisi (Ctrl + boîte, puis encore Ctrl + boîte…)
+        const dedans = objets.filter((o) => o.x >= x0 && o.y >= y0 && o.x + o.l <= x1 && o.y + o.w <= y1).map((o) => o.id);
+        setSelection((sel) => [...new Set([...sel, ...dedans])]);
+      }
     }
     setGlisse(null); setGuides(SANS_GUIDE);
   };
@@ -723,7 +737,7 @@ export default function EditeurPlan({ initial, majLe: majLeInitial, peutModifier
           {seul && <Proprietes o={seul} modifiable={peutModifier} majObjet={majObjet} problemes={problemes.get(seul.id)} ajouter={(nv) => { changer((os) => [...os, ...nv]); setSelection([seul.id, ...nv.map((x) => x.id)]); }} />}
           {choisis.length > 1 && (
             <div className="flex flex-wrap items-center gap-2 text-[14px]">
-              <p><b>{choisis.length}</b> objets choisis <span className="text-gris-brun">(Maj + clic pour en ajouter, ou Maj + glisser une boîte)</span>.</p>
+              <p><b>{choisis.length}</b> objets choisis <span className="text-gris-brun">(Ctrl + clic pour en ajouter ou en retirer, Ctrl + glisser une boîte, puis glissez-en un pour déplacer le groupe)</span>.</p>
               {peutModifier && (
                 <div className="flex flex-wrap gap-1.5">
                   <button type="button" className={bouton()} onClick={() => centrer("rangee")} title="Met tous les centres à la même hauteur que le premier choisi">⟷ Enligner en rangée</button>
@@ -891,7 +905,7 @@ export default function EditeurPlan({ initial, majLe: majLeInitial, peutModifier
           <ul className="mt-1 grid gap-0.5 sm:grid-cols-2">
             <li><b>Glisser le fond</b> : déplacer la vue · <b>molette</b> : zoom</li>
             <li><b>Double-clic</b> sur un objet : zoomer dessus · <b>F</b> : tout voir</li>
-            <li><b>Maj + clic</b> : ajouter à la sélection · <b>Maj + glisser</b> : sélection en boîte</li>
+            <li><b>Ctrl + clic</b> (ou Maj + clic) : ajouter ou retirer de la sélection · <b>Ctrl + glisser</b> : sélection en boîte, même dans un bâtiment · glisser un objet choisi déplace tout le groupe</li>
             <li><b>Flèches</b> : 1 pi · <b>Maj + flèches</b> : 10 pi · <b>Alt + flèches</b> : 1 po</li>
             <li><b>R</b> : pivoter 90° · <b>Ctrl+D</b> : dupliquer · <b>Suppr</b> : effacer</li>
             <li><b>Ctrl+Z / Ctrl+Y</b> : annuler / refaire · <b>Échap</b> : désélectionner</li>
