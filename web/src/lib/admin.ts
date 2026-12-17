@@ -72,7 +72,7 @@ export const peutEditer = (p: Profil) => NIVEAU[p.role] >= NIVEAU.editeur;
 // ou si aucun éditeur n'en est responsable. Gestionnaires et super-admin : partout.
 // La base applique la même règle (peut_editer_section); ceci sert à cacher les boutons et à donner un message clair.
 // =====================================================================
-export type SectionAdmin = "kiosques" | "remisage" | "location" | "danse" | "messages" | "photos";
+export type SectionAdmin = "kiosques" | "remisage" | "location" | "danse" | "messages" | "photos" | "billets";
 /** Sections dont la personne est responsable (déjà lues avec le profil : aucune requête de plus). */
 export async function sectionsDuProfil(profilId: string): Promise<string[]> {
   return (await responsables()).filter((r) => r.profil_id === profilId).map((r) => r.section);
@@ -99,7 +99,7 @@ export async function exigerSection(section: SectionAdmin) {
 }
 
 /** Section d'un type d'objet (paiements, annulations, relances). */
-export const SECTION_DU_TYPE: Record<string, SectionAdmin> = { kiosque: "kiosques", remisage: "remisage", salle: "location", danse: "danse" };
+export const SECTION_DU_TYPE: Record<string, SectionAdmin> = { kiosque: "kiosques", remisage: "remisage", salle: "location", danse: "danse", billets: "billets" };
 /** Gestionnaire ou super-admin : peut gérer les comptes (le gestionnaire, sauf ceux des super-admins). */
 export const peutGererComptes = (p: Profil) => NIVEAU[p.role] >= NIVEAU.gestionnaire;
 

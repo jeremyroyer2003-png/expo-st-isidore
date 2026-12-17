@@ -15,6 +15,8 @@ const GROUPES: { titre: string; liens: { href: string; texte: string; superAdmin
       { href: "/admin/remisage", texte: "Remisage" },
       { href: "/admin/plan-remisage", texte: "Plan du remisage" },
       { href: "/admin/danse", texte: "Danse" },
+      { href: "/admin/billetterie", texte: "Billetterie" },
+      { href: "/admin/scanner", texte: "Scanner les billets" },
     ],
   },
   {

@@ -8,6 +8,9 @@
   "display": "standalone",
   "background_color": "#2A1D14",
   "theme_color": "#2A1D14",
+  "shortcuts": [
+    { "name": "Scanner les billets", "short_name": "Scanner", "url": "/admin/scanner", "icons": [{ "src": "/images/admin-icone-192.png", "sizes": "192x192" }] }
+  ],
   "icons": [
     { "src": "/images/admin-icone-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
     { "src": "/images/admin-icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }

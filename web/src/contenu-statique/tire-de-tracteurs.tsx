@@ -4,7 +4,8 @@ import PhotoVivante from "@/components/site/PhotoVivante";
 
 export const meta = { titre: "Tire de tracteurs ASTTQ – billets, classes et pilotes | Expo St-Isidore", description: "Deux soirs de tire de tracteurs ASTTQ à l'Expo St-Isidore : Super Stock, Pro Farm, Hot Farm, 4x4 modifiés et semi-remorques. Prix des billets, classes et pilotes." };
 
-export default function PageTireDeTracteurs() {
+/** `billetterie` : le formulaire d'achat en ligne, quand la vente est ouverte (sinon le texte d'attente). */
+export default function PageTireDeTracteurs({ billetterie }: { billetterie?: React.ReactNode } = {}) {
   return (
     <>
 
@@ -124,7 +125,7 @@ export default function PageTireDeTracteurs() {
             </div>
             <div className="tarifs__talon" aria-hidden="true"><span>Admis</span></div>
           </div>
-          <p className="texte-nuit"><strong>Billetterie en ligne&nbsp;:</strong> la vente ouvre avec l&apos;annonce des dates 2027. Le bouton d&apos;achat s&apos;ajoutera ici.</p>
+          {billetterie ?? <p className="texte-nuit"><strong>Billetterie en ligne&nbsp;:</strong> la vente ouvre avec l&apos;annonce des dates 2027. Le bouton d&apos;achat s&apos;ajoutera ici.</p>}
           <dl className="liste-questions">
             <div><dt>Sur place</dt><dd>Nourriture et bar (alcool pour les 18 ans et plus).</dd></div>
             <div><dt>S&apos;il pleut</dt><dd>La tire est reportée au dimanche.</dd></div>

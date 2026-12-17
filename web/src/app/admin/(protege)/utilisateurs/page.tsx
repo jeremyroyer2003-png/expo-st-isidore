@@ -17,9 +17,9 @@ const DESCRIPTIONS: Record<Role, string> = {
 };
 
 // Noms courts pour les en-têtes de colonnes du tableau
-const COURTS: Record<string, string> = { kiosques: "Kiosques", remisage: "Remisage", location: "Location", danse: "Danse", messages: "Messages", photos: "Photos" };
+const COURTS: Record<string, string> = { kiosques: "Kiosques", remisage: "Remisage", location: "Location", danse: "Danse", messages: "Messages", photos: "Photos", billets: "Billetterie" };
 // En-têtes du tableau, abrégés pour que tout tienne sans défiler de côté (le nom complet est dans l'infobulle)
-const ABREGES: Record<string, string> = { kiosques: "Kiosq.", remisage: "Remis.", location: "Loc.", danse: "Danse", messages: "Mess.", photos: "Photos" };
+const ABREGES: Record<string, string> = { kiosques: "Kiosq.", remisage: "Remis.", location: "Loc.", danse: "Danse", messages: "Mess.", photos: "Photos", billets: "Billets" };
 // Rôles abrégés dans le tableau (le nom complet reste dans la légende et pour les lecteurs d'écran)
 const ROLES_COURTS: Record<Role, string> = { super_admin: "Admin", gestionnaire: "Gest.", editeur: "Édit.", lecteur: "Lect." };
 

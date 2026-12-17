@@ -32,3 +32,46 @@ self.addEventListener("notificationclick", (e) => {
     await self.clients.openWindow(url);
   })());
 });
+
+// ---------- Page Scanner hors ligne (billetterie) ----------
+// La page /admin/scanner et ses fichiers (JS, CSS, polices) sont gardés dans le cellulaire à chaque visite avec réseau.
+// Sans réseau, la page s'ouvre quand même depuis cette copie; les autres pages de l'admin y renvoient.
+const CACHE_PAGES = "expo-admin-pages-v1";
+const CACHE_FICHIERS = "expo-admin-fichiers-v1";
+
+self.addEventListener("fetch", (e) => {
+  const req = e.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  // Fichiers du site : leur nom change à chaque version, on peut garder la copie
+  if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/fonts/")) {
+    e.respondWith(caches.open(CACHE_FICHIERS).then(async (c) => {
+      const copie = await c.match(req);
+      if (copie) return copie;
+      const r = await fetch(req);
+      if (r.ok) c.put(req, r.clone());
+      return r;
+    }));
+    return;
+  }
+
+  // Navigation dans l'admin : le réseau d'abord; sans réseau, la copie de la page Scanner
+  if (req.mode === "navigate" && url.pathname.startsWith("/admin")) {
+    e.respondWith((async () => {
+      try {
+        const r = await fetch(req);
+        if (url.pathname === "/admin/scanner" && r.ok && !r.redirected) {
+          const copie = r.clone();
+          caches.open(CACHE_PAGES).then((c) => c.put("/admin/scanner", copie));
+        }
+        return r;
+      } catch (erreur) {
+        const copie = await caches.match("/admin/scanner");
+        if (!copie) throw erreur;
+        return url.pathname === "/admin/scanner" ? copie : Response.redirect(new URL("/admin/scanner", self.location.origin).href, 302);
+      }
+    })());
+  }
+});

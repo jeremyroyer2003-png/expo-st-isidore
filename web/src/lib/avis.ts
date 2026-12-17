@@ -16,6 +16,7 @@ export const SECTIONS = {
   danse: { nom: "Danse", page: "/admin/danse" },
   messages: { nom: "Messages", page: "/admin/messages" },
   photos: { nom: "Photos des visiteurs", page: "/admin/medias" },
+  billets: { nom: "Billetterie", page: "/admin/billetterie" },
 } as const;
 export type Section = keyof typeof SECTIONS;
 

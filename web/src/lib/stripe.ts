@@ -9,7 +9,7 @@ export function stripe(): Stripe {
   return instance;
 }
 
-export type ObjetPaiement = "salle" | "kiosque" | "danse" | "remisage";
+export type ObjetPaiement = "salle" | "kiosque" | "danse" | "remisage" | "billets";
 
 /** Crée une session Stripe Checkout et note le paiement « en attente ». */
 export async function creerSessionPaiement(o: {

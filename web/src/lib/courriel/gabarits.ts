@@ -23,6 +23,8 @@ function mise_en_page(o: {
   fin?: string[];
   /** Page « Ma demande » du client : bouton principal s'il n'y en a pas d'autre, sinon petit lien sous le bouton. */
   suivi?: string;
+  /** Images sous les lignes (ex. codes QR des billets), avec une légende. */
+  images?: { src: string; alt: string; legende: string }[];
 }): Gabarit {
   if (o.suivi && !o.bouton) o = { ...o, bouton: { texte: "Suivre ma demande", url: o.suivi }, suivi: undefined };
   const lignesHtml = (o.lignes ?? [])
@@ -37,6 +39,7 @@ function mise_en_page(o: {
 <h1 style="margin:0 0 16px;font-size:24px;color:#8E2A1E">${echapper(o.titre)}</h1>
 ${o.intro.map(para).join("")}
 ${lignesHtml ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 18px;border-top:2px dashed #1E140D;border-bottom:2px dashed #1E140D;width:100%">${lignesHtml}</table>` : ""}
+${(o.images ?? []).map((im) => `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 18px;background:#FFFFFF;border:2px solid #1E140D"><tr><td style="padding:12px;text-align:center"><img src="${echapper(im.src)}" alt="${echapper(im.alt)}" width="220" height="220" style="display:block;width:220px;height:220px;margin:0 auto"><p style="margin:8px 0 0;font-size:15px;font-weight:bold;color:#1E140D">${echapper(im.legende)}</p></td></tr></table>`).join("")}
 ${o.bouton ? `<p style="margin:8px 0 22px"><a href="${echapper(o.bouton.url)}" style="display:inline-block;background:#8E2A1E;color:#F3EAD8;text-decoration:none;font-weight:bold;padding:14px 22px;border:3px solid #1E140D">${echapper(o.bouton.texte)}</a></p>` : ""}
 ${o.suivi ? `<p style="margin:0 0 14px;font-size:14px;color:#5C4A39">Voir où en est votre demande en tout temps : <a href="${echapper(o.suivi)}" style="color:#8E2A1E;font-weight:bold">Ma demande</a></p>` : ""}
 ${(o.fin ?? []).map(para).join("")}
@@ -71,6 +74,29 @@ export const rappelAttente = (o: { titre: string; depuis: string; noms: string[]
     lignes: o.noms.slice(0, 20).map((n, i): Ligne => [`${i + 1}.`, n]),
     bouton: { texte: "Ouvrir dans l'admin", url: `${env.urlSite}${o.page}` },
     fin: o.noms.length > 20 ? [`Et ${o.noms.length - 20} autre(s).`] : [],
+  });
+
+// ---------- Billets (tire de tracteurs et autres événements) ----------
+export const billetsConfirmes = (o: { nom: string; evenement: string; lignes: Ligne[]; billets: { qr: string; legende: string }[]; lien: string; montant: number }) =>
+  mise_en_page({
+    gabarit: "billets_confirmes",
+    sujet: `Vos billets : ${o.evenement}`,
+    titre: "Vos billets sont prêts",
+    intro: [`Merci, ${o.nom}! Votre paiement de ${argent(o.montant)} est reçu.`, "Présentez un code QR par personne à l'entrée, sur votre cellulaire ou imprimé."],
+    lignes: o.lignes,
+    images: o.billets.map((b) => ({ src: b.qr, alt: `Code QR du billet ${b.legende}`, legende: b.legende })),
+    bouton: { texte: "Voir mes billets", url: o.lien },
+    fin: ["Gardez ce courriel : le bouton ci-dessus affiche vos billets en tout temps.", "Si les images ne s'affichent pas, touchez « Voir mes billets »."],
+  });
+
+export const billetsAdmin = (lignes: Ligne[]) =>
+  mise_en_page({
+    gabarit: "billets_admin",
+    sujet: "Billets vendus",
+    titre: "Nouvelle vente de billets",
+    intro: ["Une commande de billets vient d'être payée en ligne."],
+    lignes,
+    bouton: { texte: "Ouvrir la billetterie", url: lienAdmin("/billetterie") },
   });
 
 // ---------- Contact / exposants ----------

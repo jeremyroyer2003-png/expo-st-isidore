@@ -306,3 +306,29 @@ a.etat{min-height:44px}
   .panneau-planche__credit,.panneau-planche__credit--droite{top:10px;bottom:auto;left:auto;right:14px}
 }
 .panneau-planche__photo--archive img{transform:scale(1.06);transform-origin:40% 50%}
+
+/* ---------- Billetterie (tire de tracteurs) ---------- */
+.billetterie .etape{color:#1E140D}
+.section-nuit .billetterie .note{color:#F3EAD8}
+.billetterie__groupe + .billetterie__groupe{margin-top:22px}
+.billetterie__seance{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;font-size:18px;border-bottom:2px dashed #1E140D;padding-bottom:6px;margin-bottom:6px}
+.billetterie__seance span{color:#5C4A39;font-size:16px}
+.billetterie__seance .billetterie__places{margin-left:auto;font-weight:700;color:#8E2A1E}
+.billetterie__liste{display:grid;gap:4px}
+.billetterie__ligne{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;padding:6px 0}
+.billetterie__libelle{font-weight:600;font-size:17px}
+.billetterie__libelle small{display:block;font-weight:400;font-size:15px;color:#5C4A39}
+.billetterie__prix{font-family:var(--affiche);font-size:20px;white-space:nowrap}
+.billetterie__qte{display:inline-flex;align-items:center;border:2px solid #1E140D;background:#FFFCF5}
+.billetterie__qte button{width:44px;height:44px;font-size:22px;font-weight:700;background:#E8D9BA}
+.billetterie__qte button:disabled{opacity:.4}
+.billetterie__qte input{width:48px;height:44px;text-align:center;border:0 !important;font-size:18px;font-weight:700;background:transparent;-moz-appearance:textfield}
+.billetterie__qte input::-webkit-inner-spin-button,.billetterie__qte input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+@media (max-width:480px){.billetterie__ligne{grid-template-columns:minmax(0,1fr) auto;}.billetterie__qte{grid-column:1 / -1;justify-self:end}}
+
+/* Impression des billets : seulement les codes QR */
+@media print{
+  .no-print,header,footer,nav,.bandeau{display:none !important}
+  .billets-qr{grid-template-columns:repeat(2,minmax(0,1fr)) !important}
+  .billets-qr li{box-shadow:none !important;break-inside:avoid}
+}

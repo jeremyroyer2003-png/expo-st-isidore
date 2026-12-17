@@ -3,7 +3,7 @@
 // (par exemple si la migration 0002 n'est pas encore exécutée).
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-export type TypeJournal = "salle" | "kiosque" | "danse" | "remisage";
+export type TypeJournal = "salle" | "kiosque" | "danse" | "remisage" | "billets";
 export type EntreeJournal = { objet_id: string; action: string; details: string; par_nom: string; cree_le: string };
 /** Qui fait l'action : un admin (id de son profil), ou le client, Stripe… (nom seulement). */
 export type Auteur = { id?: string; nom: string };

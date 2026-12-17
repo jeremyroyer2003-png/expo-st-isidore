@@ -13,6 +13,7 @@ import { stripe } from "@/lib/stripe";
 import { supabaseService } from "@/lib/supabase/serveur";
 import { completerEmplacement, completerEmplacements } from "@/lib/kiosques";
 import { aviser } from "@/lib/avis";
+import { appliquerPaiementBillets, recapitulatifBillets } from "@/lib/billetterie";
 
 export type Recapitulatif = {
   titre: string; lignes: [string, string][]; message: string;
@@ -37,6 +38,7 @@ async function marquerPaye(sessionId: string, paymentIntent: string | null): Pro
 /** Récapitulatif affiché sur la page de remerciement (que ce soit la 1re ou la 2e visite). */
 async function recapitulatif(objetType: string, objetId: string): Promise<Recapitulatif> {
   const sb = supabaseService();
+  if (objetType === "billets") return recapitulatifBillets(objetId);
   if (objetType === "salle") {
     const { data: r } = await sb.from("reservations_salle").select("*, creneaux_salle(debut, fin, salles(nom))").eq("id", objetId).single();
     const c = r.creneaux_salle as { debut: string; fin: string; salles: { nom: string } };
@@ -89,6 +91,7 @@ async function recapitulatif(objetType: string, objetId: string): Promise<Recapi
 /** Effets d'un paiement réussi, selon ce qui a été payé. */
 async function appliquer(p: { id: string; objet_type: string; objet_id: string; montant_cents: number }, paymentIntent: string | null) {
   const sb = supabaseService();
+  if (p.objet_type === "billets") return appliquerPaiementBillets(p, paymentIntent);
   if (p.objet_type === "salle") {
     const { data: r } = await sb.from("reservations_salle").select("*, creneaux_salle(id, debut, fin, statut, salles(nom))").eq("id", p.objet_id).single();
     const c = r.creneaux_salle as { id: string; debut: string; fin: string; statut: string; salles: { nom: string } };
@@ -180,6 +183,10 @@ export async function expirerSession(session: Stripe.Checkout.Session, statut: "
     if (r?.[0]) await sb.from("creneaux_salle").update({ statut: "ouvert", retenu_jusqua: null }).eq("id", r[0].creneau_id).eq("statut", "retenu");
   } else if (p.objet_type === "danse") {
     await sb.from("inscriptions_danse").update({ statut: "expiree" }).eq("id", p.objet_id).eq("statut", "en_paiement");
+  } else if (p.objet_type === "billets") {
+    // Les places retenues sont libérées
+    const { data: k } = await sb.from("commandes_billets").update({ statut: "expiree", retenu_jusqua: null }).eq("id", p.objet_id).eq("statut", "en_paiement").select("id");
+    if (k?.[0]) await sb.from("billets").update({ statut: "annule" }).eq("commande_id", p.objet_id).eq("statut", "en_attente");
   }
   // Kiosque et remisage : la demande reste approuvée, le lien de paiement reste valide.
 }

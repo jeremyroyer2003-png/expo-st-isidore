@@ -49,6 +49,21 @@ export async function GET(_requete: Request, { params }: { params: Promise<{ typ
     const { data } = await sb.from("inscriptions_danse").select("*, prix(libelle)").neq("statut", "expiree").order("cree_le", { ascending: false }).limit(5000);
     entetes = ["Inscrit le", "Nom", "Téléphone", "Courriel", "Forfait", "Personnes", "Montant ($)", "Statut"];
     lignes = (data ?? []).map((i) => [dateCourte(i.cree_le), i.nom, i.telephone, i.courriel, (i.prix as { libelle: string } | null)?.libelle, i.personnes, dollars(i.montant_cents), statut(i.statut)]);
+  } else if (type === "billets") {
+    // Un billet par ligne, avec l'entrée à chaque séance (la base de données de fin d'événement)
+    const [{ data: billets }, { data: entrees }] = await Promise.all([
+      sb.from("billets").select("id, numero, statut, commandes_billets(nom, courriel, telephone, statut, cree_le, billetteries(nom, prefixe)), categories_billet(libelle, prix_cents, seances_billet(nom))").order("numero").limit(20000),
+      sb.from("entrees_billet").select("billet_id, entre_le, seances_billet(nom)").limit(50000),
+    ]);
+    const parBillet = new Map<string, string[]>();
+    for (const e of entrees ?? []) parBillet.set(e.billet_id, [...(parBillet.get(e.billet_id) ?? []), `${(e.seances_billet as unknown as { nom: string }).nom} ${dateHeure(e.entre_le)}`]);
+    entetes = ["Événement", "Numéro", "Catégorie", "Séance", "Prix ($)", "Nom", "Téléphone", "Courriel", "Statut du billet", "Commande", "Acheté le", "Entré"];
+    lignes = (billets ?? []).map((b) => {
+      const k = b.commandes_billets as unknown as { nom: string; courriel: string; telephone: string; statut: string; cree_le: string; billetteries: { nom: string; prefixe: string } };
+      const c = b.categories_billet as unknown as { libelle: string; prix_cents: number; seances_billet: { nom: string } | null };
+      return [k.billetteries.nom, `${k.billetteries.prefixe}-${String(b.numero).padStart(4, "0")}`, c.libelle, c.seances_billet?.nom ?? "Toutes", dollars(c.prix_cents), k.nom, k.telephone, k.courriel,
+        { valide: "Valide", annule: "Annulé", en_attente: "Paiement en cours" }[b.statut as string] ?? b.statut, statut(k.statut), dateCourte(k.cree_le), (parBillet.get(b.id) ?? []).join(" · ")];
+    });
   } else if (type === "paiements") {
     const { data } = await sb.from("paiements").select("*").in("statut", ["paye", "rembourse_partiel", "rembourse"]).order("cree_le", { ascending: false }).limit(5000);
     const NOMS: Record<string, string> = { salle: "Salle", kiosque: "Kiosque", danse: "Danse", remisage: "Remisage" };
