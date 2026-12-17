@@ -72,6 +72,7 @@ export default function Scanner({ cle }: { cle: string }) {
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const [camera, setCamera] = useState(false);
   const [recherche, setRecherche] = useState("");
+  const [saisie, setSaisie] = useState("");
   const [pretHorsLigne, setPretHorsLigne] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const cleCrypto = useRef<CryptoKey | null | undefined>(undefined);
@@ -295,6 +296,12 @@ export default function Scanner({ cle }: { cle: string }) {
         )}
       </div>
       {camera && <button type="button" className={`${bouton} bg-creme text-encre justify-self-start`} onClick={() => setCamera(false)}>Fermer la caméra</button>}
+
+      {/* Lecteur externe (pistolet USB ou Bluetooth qui « tape » le code) ou code collé */}
+      <form className="border-[3px] border-encre bg-[#FBF6EC] p-3" onSubmit={async (e) => { e.preventDefault(); const t = saisie; setSaisie(""); if (t.trim()) afficher(await juger(t)); }}>
+        <label className="grid gap-1"><span className="font-etiquette font-bold uppercase text-[13px] text-gris-brun">Lecteur de codes externe (ou coller un code)</span>
+          <input value={saisie} onChange={(e) => setSaisie(e.target.value)} name="code" autoComplete="off" className="min-h-[48px] border-2 border-encre bg-white px-2 text-[15px]" placeholder="Touchez ici, puis scannez avec le lecteur" /></label>
+      </form>
 
       {/* Recherche manuelle */}
       <div className="border-[3px] border-encre bg-[#FBF6EC] p-3">

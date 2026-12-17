@@ -21,9 +21,11 @@ export default function FormulaireBillets({ offre }: { offre: OffreBillets }) {
   const nb = Object.values(q).reduce((s, n) => s + n, 0);
   const changer = (id: string, n: number) => setQ((x) => ({ ...x, [id]: Math.max(0, Math.min(20, n)) }));
 
+  // Un forfait prend une place dans chaque soirée : il est limité par la soirée la plus pleine.
+  const limites = offre.seances.flatMap((s) => (s.restantes == null ? [] : [s.restantes]));
   const groupes = [
     ...offre.seances.map((s) => ({ cle: s.id, titre: s.nom, sous: s.quand, restantes: s.restantes, cats: offre.categories.filter((c) => c.seance_id === s.id) })),
-    { cle: "forfaits", titre: "Forfaits", sous: "Valables pour toutes les soirées", restantes: null, cats: offre.categories.filter((c) => !c.seance_id) },
+    { cle: "forfaits", titre: "Forfaits", sous: "Valables pour toutes les soirées", restantes: limites.length ? Math.min(...limites) : null, cats: offre.categories.filter((c) => !c.seance_id) },
   ].filter((g) => g.cats.length);
 
   return (
