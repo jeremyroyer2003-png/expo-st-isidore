@@ -6,6 +6,7 @@ import { env, supabaseConfigure } from "@/lib/env";
 import { argent, dateLongue, plage } from "@/lib/format";
 import { creerSessionPaiement } from "@/lib/stripe";
 import { lienSuivi } from "@/lib/suivi";
+import { lireJeton, signerJeton } from "@/lib/jeton";
 import { estHiver } from "@/lib/saison";
 import { supabaseService } from "@/lib/supabase/serveur";
 import { revalidateTag } from "next/cache";
@@ -118,7 +119,8 @@ export async function reserverSalle(fd: FormData): Promise<Resultat> {
       const url = await creerSessionPaiement({
         type: "salle", objetId: resa.id, libelle: `${salle.nom} · ${dateLongue(creneau.debut)}`,
         description: `${plage(creneau.debut, creneau.fin)} · ${typeEvenement}`, montantCents: montant,
-        courriel: c, retourAnnulation: `/location?annule=${creneauId}`,
+        courriel: c, // Lien signé : seul le client qui a retenu la date peut la libérer en revenant de Stripe
+        retourAnnulation: `/location?annule=${signerJeton("liberer-salle", resa.id)}`,
       });
       return { ok: true, redirection: url };
     } catch (e) {
@@ -130,16 +132,18 @@ export async function reserverSalle(fd: FormData): Promise<Resultat> {
   });
 }
 
-/** Le client revient de Stripe sans payer : on libère sa retenue tout de suite. */
-export async function libererRetenue(creneauId: string): Promise<void> {
-  if (!supabaseConfigure() || !/^[0-9a-f-]{36}$/.test(creneauId)) return;
+/** Le client revient de Stripe sans payer : on libère sa retenue tout de suite.
+ *  `jeton` est signé (voir reserverSalle) : impossible de libérer la date d'un autre client. */
+export async function libererRetenue(jeton: string): Promise<void> {
+  const resaId = supabaseConfigure() ? lireJeton("liberer-salle", jeton) : null;
+  if (!resaId) return;
   const sb = base();
-  const { data: resa } = await sb.from("reservations_salle").select("id").eq("creneau_id", creneauId).eq("statut", "en_paiement").maybeSingle();
+  const { data: resa } = await sb.from("reservations_salle").select("id, creneau_id").eq("id", resaId).eq("statut", "en_paiement").maybeSingle();
   if (!resa) return;
   const { data: pay } = await sb.from("paiements").select("statut").eq("objet_type", "salle").eq("objet_id", resa.id).eq("statut", "paye").maybeSingle();
   if (pay) return;
-  await sb.from("reservations_salle").update({ statut: "expiree" }).eq("id", resa.id);
-  await sb.from("creneaux_salle").update({ statut: "ouvert", retenu_jusqua: null }).eq("id", creneauId).eq("statut", "retenu");
+  await sb.from("reservations_salle").update({ statut: "expiree" }).eq("id", resa.id).eq("statut", "en_paiement");
+  await sb.from("creneaux_salle").update({ statut: "ouvert", retenu_jusqua: null }).eq("id", resa.creneau_id).eq("statut", "retenu");
 }
 
 // =====================================================================

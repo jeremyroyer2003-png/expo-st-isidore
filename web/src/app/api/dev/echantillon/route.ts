@@ -20,6 +20,7 @@ import {
 import { env } from "@/lib/env";
 import { confirmerPaiementTest, expirerSession, factureePayee } from "@/lib/paiements";
 import { creerSessionPaiement, stripe } from "@/lib/stripe";
+import { signerJeton } from "@/lib/jeton";
 import { supabaseService } from "@/lib/supabase/serveur";
 import type { Resultat } from "@/lib/validation";
 
@@ -110,7 +111,7 @@ async function salles() {
     if (!noter(`${etiquette} : réservation`, r)) continue;
     const { id } = await idPar("reservations_salle", courriel);
     if (suite === "abandonner") {
-      await libererRetenue(c.id);
+      await libererRetenue(signerJeton("liberer-salle", id));
       const { data: p2 } = await sb().from("paiements").select("stripe_session_id").eq("objet_id", id).single();
       if (p2?.stripe_session_id) await stripe().checkout.sessions.expire(p2.stripe_session_id).catch(() => {});
       noter(`${etiquette} : retour de Stripe sans payer (date libérée)`, { ok: true });
