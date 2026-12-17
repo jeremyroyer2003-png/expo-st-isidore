@@ -42,7 +42,7 @@ export default async function Page() {
         return (
           <div key={o.id} className="grid gap-6 mb-10">
             <div className="grid gap-3 grid-cols-2 sm:grid-cols-4">
-              <Chiffre valeur={o.ventes_ouvertes ? "Ouverte" : "Fermée"} libelle="Vente en ligne" alerte={!o.ventes_ouvertes} />
+              <Chiffre valeur={o.ventes_ouvertes ? "Ouverte" : "Fermée"} libelle="Vente en ligne" />
               <Chiffre valeur={vendus} libelle="Billets vendus" />
               <Chiffre valeur={argent(payees.reduce((s, k) => s + k.montant_cents, 0))} libelle="Total payé" />
               <Chiffre valeur={(entrees ?? []).filter((e) => o.seances.some((s) => s.id === e.seance_id)).length} libelle="Entrées scannées" />
