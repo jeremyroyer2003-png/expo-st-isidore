@@ -8,7 +8,8 @@ self.addEventListener("push", (e) => {
   e.waitUntil(self.registration.showNotification(d.titre || "Expo admin", {
     body: d.corps || "",
     icon: "/images/admin-icone-192.png",
-    badge: "/images/admin-icone-192.png",
+    // Petit icône de la barre d'état (Android) : silhouette blanche sur fond transparent, sinon un carré blanc
+    badge: "/images/admin-badge-96.png",
     tag: d.etiquette || d.url || "expo-admin",
     renotify: true,
     data: { url: d.url || "/admin" },
