@@ -61,6 +61,18 @@ ${(o.fin ?? []).map(para).join("")}
 
 const lienAdmin = (chemin: string) => `${env.urlSite}/admin${chemin}`;
 
+// ---------- Rappels aux responsables (demandes qui attendent) ----------
+export const rappelAttente = (o: { titre: string; depuis: string; noms: string[]; page: string }) =>
+  mise_en_page({
+    gabarit: "rappel_attente",
+    sujet: `Rappel : ${o.titre}`,
+    titre: o.titre,
+    intro: [`${o.depuis}.`],
+    lignes: o.noms.slice(0, 20).map((n, i): Ligne => [`${i + 1}.`, n]),
+    bouton: { texte: "Ouvrir dans l'admin", url: `${env.urlSite}${o.page}` },
+    fin: o.noms.length > 20 ? [`Et ${o.noms.length - 20} autre(s).`] : [],
+  });
+
 // ---------- Contact / exposants ----------
 export const messageRecu = (formulaire: string, lignes: Ligne[]) =>
   mise_en_page({
